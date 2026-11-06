@@ -1,0 +1,20 @@
+[package]
+name = "shellous-wayland"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+shellous-types.workspace         = true
+calloop.workspace                = true
+wayland-client.workspace         = true
+# wayland-backend.workspace        = true
+wayland-protocols.workspace      = true
+wayland-protocols-wlr.workspace  = true
+wayland-egl.workspace            = true
+raw-window-handle.workspace      = true
+slotmap.workspace                = true
+thiserror.workspace              = true
+
+[lints]
+workspace = true

@@ -1,0 +1,52 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+shellous-wayland = { path = "crates/shellous-wayland" }
+shellous-gfx     = { path = "crates/shellous-gfx" }
+shellous-types   = { path = "crates/shellous-types" }
+
+# event loop
+calloop = "0.14.5"
+
+# wayland
+wayland-client        = "0.31.15"
+# wayland-backend       = { version = "0.3", features = ["client_system"] }
+wayland-egl           = "0.32.11"
+wayland-protocols     = { version = "0.32.13", features = ["client", "staging"] }
+wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
+
+# graphics
+khronos-egl       = { version = "6.0.0", features = ["dynamic"] }
+raw-window-handle = "0.6.2"
+
+# utilities
+slotmap            = "1.1.1"
+# bitflags           = "2"
+thiserror          = "2.0.21"
+# anyhow             = "1"
+# tracing            = "0.1"
+# tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter"] }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+opt-level     = 3
+lto           = "fat"
+codegen-units = 1
+panic         = "abort"
+strip         = true
+
+# keeps debug builds usable (text layout and GL-side CPU work are painfully slow at opt-level 0)
+[profile.dev]
+opt-level = 1
