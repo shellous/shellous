@@ -12,6 +12,8 @@ shellous-wayland = { path = "crates/shellous-wayland" }
 shellous-gfx     = { path = "crates/shellous-gfx" }
 shellous-types   = { path = "crates/shellous-types" }
 shellous-reactive = { path = "crates/shellous-reactive" }
+shellous-ui      = { path = "crates/shellous-ui" }
+shellous-text    = { path = "crates/shellous-text" }
 
 # event loop
 calloop = "0.14.5"
@@ -29,6 +31,8 @@ raw-window-handle = { version = "0.6.2", features = ["std"] }
 
 # utilities
 slotmap            = "1.1.1"
+# text: glyph rasterization and line layout
+fontdue            = "0.9.5"
 # bitflags           = "2"
 thiserror          = "2.0.21"
 # anyhow             = "1"

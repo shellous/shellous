@@ -1,0 +1,16 @@
+[package]
+name = "shellous-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+shellous-types.workspace    = true
+shellous-reactive.workspace = true
+shellous-gfx.workspace      = true
+shellous-text.workspace     = true
+slotmap.workspace           = true
+tracing.workspace           = true
+
+[lints]
+workspace = true

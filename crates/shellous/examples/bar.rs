@@ -1,118 +1,168 @@
 //! Example shell: one bar per monitor.
 //!
-//! Run with `cargo run --example bar`. Set `SHELLOUS_LOG=debug` for more output.
+//! Run with `cargo run --example bar`. Set `SHELLOUS_LOG=debug` for more
+//! output, and `SHELLOUS_FONT=/path/to/font.ttf` to pick the font.
 //!
-//! Hovering a bar fades its color. `hovered` is a signal: the draw callback
-//! reads it, so changing it redraws the bar with no extra wiring. The fade
-//! asks for frames only while it runs; after that the process sleeps until
-//! the next event.
+//! - Workspace pills show their number; clicking one makes it active (wider,
+//!   accent colored). Pill 3 carries a badge, overlaid with a stack.
+//! - A clock shows `HH:MM`. A timer fires on each minute boundary and sets
+//!   a signal, so only the clock's text is laid out and redrawn.
+//! - Hovering the dot on the right recolors it.
+//!
+//! Each change updates only the props that read the changed signal, and
+//! only the changed pixels are sent to the compositor. With nothing
+//! happening, the process sleeps.
 
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use std::error::Error;
+use std::path::PathBuf;
+use std::time::Duration;
 
+use chrono::{Local, Timelike};
+use shellous::calloop::timer::{TimeoutAction, Timer};
 use shellous::{
-    App,
-    Layer,
-    LayerAnchor,
-    LayerConfig,
-    OutputId,
-    Rect,
-    Rgba,
-    Signal,
-    Size,
-    SurfaceId,
-    WaylandEvent,
-    signal,
+    Align, App, Element, Font, Layer, LayerAnchor, LayerConfig, OutputId, Rect, Rgba, Signal, Size, SurfaceId,
+    View, WaylandEvent, memo, rect, row, set_default_font, signal, spacer, stack, text,
 };
 
 const BAR_HEIGHT: u32 = 32;
 const BASE: Rgba = Rgba::hex(0x1e1e2eff);
-const HOVER: Rgba = Rgba::hex(0x45475aff);
-/// Exponential approach rate, per second. Higher is snappier.
-const FADE_RATE: f32 = 14.0;
-/// Below this per-channel distance the fade snaps to its target and stops.
-const FADE_EPSILON: f32 = 1.0 / 512.0;
-/// Caps the time step after a stall (e.g. the bar was hidden).
-const MAX_STEP: Duration = Duration::from_millis(100);
+const SURFACE: Rgba = Rgba::hex(0x45475aff);
+const TEXT: Rgba = Rgba::hex(0xcdd6f4ff);
+const ACCENT: Rgba = Rgba::hex(0x89b4faff);
+const RED: Rgba = Rgba::hex(0xf38ba8ff);
+const WORKSPACES: usize = 5;
 
-struct Bar {
-    output: OutputId,
-    hovered: Signal<bool>,
-    color: Rgba,
-    last_frame: Option<Instant>,
+/// Font files tried when `SHELLOUS_FONT` is unset.
+const FONT_CANDIDATES: &[&str] = &[
+    "/run/current-system/sw/share/X11/fonts/DejaVuSans.ttf",
+    "/usr/share/fonts/TTF/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+];
+
+fn load_font() -> Result<Font, Box<dyn Error>> {
+    let path = match std::env::var_os("SHELLOUS_FONT") {
+        Some(path) => PathBuf::from(path),
+        None => FONT_CANDIDATES
+            .iter()
+            .map(PathBuf::from)
+            .find(|p| p.exists())
+            .ok_or("no font found: set SHELLOUS_FONT to a .ttf/.otf file")?,
+    };
+    tracing::info!(path = %path.display(), "loading font");
+    Ok(Font::from_path(&path)?)
 }
 
-impl Bar {
-    /// Moves `color` toward `target`. Returns true while still fading.
-    fn step(&mut self, target: Rgba) -> bool {
-        let now = Instant::now();
-        let dt = self.last_frame.map_or(Duration::ZERO, |t| (now - t).min(MAX_STEP));
-        self.color = self.color.lerp(target, 1.0 - (-FADE_RATE * dt.as_secs_f32()).exp());
+/// The bar's view. Signals created here belong to the mounted view and are
+/// disposed with it; `clock` is shared by all bars.
+fn bar(clock: Signal<String>) -> impl View {
+    let active = signal(0usize);
+    let dot_hovered = signal(false);
 
-        let (c, g) = (self.color, target);
-        let distance = (c.r - g.r).abs().max((c.g - g.g).abs()).max((c.b - g.b).abs()).max((c.a - g.a).abs());
-        let done = distance < FADE_EPSILON;
-        if done {
-            self.color = target;
-        }
-        self.last_frame = (!done).then_some(now);
-        !done
+    row()
+        .padding_x(6)
+        .gap(6)
+        .align(Align::Center)
+        .background(BASE)
+        .child(row().gap(4).align(Align::Center).children((0..WORKSPACES).map(move |i| workspace(i, active))))
+        .child(spacer())
+        .child(text(clock).font_size(13).color(TEXT))
+        .child(
+            rect()
+                .width(20)
+                .height(20)
+                .radius(6)
+                .background(move || if dot_hovered.get() { ACCENT } else { SURFACE })
+                .on_hover(move |h| dot_hovered.set(h)),
+        )
+}
+
+fn workspace(index: usize, active: Signal<usize>) -> Element {
+    // Only the pills whose active state flips update when `active` changes.
+    let is_active = memo(move || active.get() == index);
+    let pill = stack()
+        .align(Align::Center)
+        .height(20)
+        .width(move || if is_active.get() { 36 } else { 20 })
+        .radius(8)
+        .background(move || if is_active.get() { ACCENT } else { SURFACE })
+        .on_click(move || active.set(index))
+        .child(
+            text(format!("{}", index + 1))
+                .font_size(11)
+                .color(move || if is_active.get() { BASE } else { TEXT }),
+        );
+
+    if index != 2 {
+        return pill;
     }
+    // A badge in the pill's bottom-right corner, drawn on top of it.
+    stack().align(Align::End).child(pill).child(rect().width(6).height(6).radius(3).background(RED))
 }
 
-fn main() -> Result<(), shellous::Error> {
-    shellous::logging::init();
+/// `HH:MM` now, and the time until the next minute starts.
+fn clock_now() -> (String, Duration) {
+    let now = Local::now();
+    let into_minute = Duration::new(u64::from(now.second()), now.nanosecond() % 1_000_000_000);
+    let until_next = Duration::from_secs(60).saturating_sub(into_minute);
+    (now.format("%H:%M").to_string(), until_next)
+}
 
-    App::new(HashMap::<SurfaceId, Bar>::new())?
-        .on_event(|shell, bars, event| {
-            match event {
-                WaylandEvent::OutputAdded { id, info } => {
-                    tracing::info!(%id, name = ?info.name, "output added, creating bar");
-                    let config = LayerConfig::builder("shellous-bar")
-                        .layer(Layer::Top)
-                        .anchor(LayerAnchor::HORIZONTAL | LayerAnchor::TOP)
-                        .size(Size::new(0, BAR_HEIGHT))
-                        .exclusive_zone(BAR_HEIGHT as i32)
-                        .output(Some(id))
-                        .build()?;
-                    let surface = shell.create_surface(config)?;
-                    bars.insert(surface, Bar { output: id, hovered: signal(false), color: BASE, last_frame: None });
-                }
-                WaylandEvent::OutputRemoved { id } => {
-                    let gone: Vec<_> = bars.iter().filter(|(_, b)| b.output == id).map(|(s, _)| *s).collect();
-                    for surface in gone {
-                        bars.remove(&surface);
-                        shell.destroy_surface(surface)?;
-                    }
-                }
-                // The bar is fully opaque: the compositor can skip what is behind it.
-                WaylandEvent::SurfaceConfigured { id, size } => {
-                    shell.wayland().set_opaque_region(id, Some(&[Rect::from_size(size)]))?;
-                }
-                WaylandEvent::PointerEnter { surface, .. } | WaylandEvent::PointerLeave { surface, .. } => {
-                    if let Some(bar) = bars.get(&surface) {
-                        bar.hovered.set(matches!(event, WaylandEvent::PointerEnter { .. }));
-                    }
-                }
-                WaylandEvent::SurfaceCloseRequested { id } => {
-                    bars.remove(&id);
-                    shell.destroy_surface(id)?;
-                    if bars.is_empty() {
-                        shell.stop();
-                    }
-                }
-                _ => {}
+fn main() -> Result<(), Box<dyn Error>> {
+    shellous::logging::init();
+    set_default_font(load_font()?);
+
+    let (now, until_next) = clock_now();
+    let clock = signal(now);
+
+    let app = App::new(HashMap::<SurfaceId, OutputId>::new())?.on_event(move |shell, bars, event| {
+        match event {
+            WaylandEvent::OutputAdded { id, info } => {
+                tracing::info!(%id, name = ?info.name, "output added, creating bar");
+                let config = LayerConfig::builder("shellous-bar")
+                    .layer(Layer::Top)
+                    .anchor(LayerAnchor::HORIZONTAL | LayerAnchor::TOP)
+                    .size(Size::new(0, BAR_HEIGHT))
+                    .exclusive_zone(BAR_HEIGHT as i32)
+                    .output(Some(id))
+                    .build()?;
+                let surface = shell.create_surface(config)?;
+                shell.mount(surface, move || bar(clock))?;
+                bars.insert(surface, id);
             }
-            Ok(())
-        })
-        .on_draw(|frame, bars| {
-            let Some(bar) = bars.get_mut(&frame.id()) else { return Ok(()) };
-            let target = if bar.hovered.get() { HOVER } else { BASE };
-            if bar.step(target) {
-                frame.animate();
+            WaylandEvent::OutputRemoved { id } => {
+                let gone: Vec<_> = bars.iter().filter(|(_, o)| **o == id).map(|(s, _)| *s).collect();
+                for surface in gone {
+                    bars.remove(&surface);
+                    shell.destroy_surface(surface)?;
+                }
             }
-            Ok(frame.clear(bar.color)?)
-        })
-        .run()?;
+            // The bar is fully opaque: the compositor can skip what is behind it.
+            WaylandEvent::SurfaceConfigured { id, size } => {
+                shell.wayland().set_opaque_region(id, Some(&[Rect::from_size(size)]))?;
+            }
+            WaylandEvent::SurfaceCloseRequested { id } => {
+                bars.remove(&id);
+                shell.destroy_surface(id)?;
+                if bars.is_empty() {
+                    shell.stop();
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    });
+
+    // Wakes once a minute, on the minute: no polling.
+    app.insert_source(Timer::from_duration(until_next), move |_, _, _, _| {
+        let (now, until_next) = clock_now();
+        tracing::debug!(time = %now, "clock tick");
+        clock.set(now);
+        TimeoutAction::ToDuration(until_next)
+    })?;
+
+    app.run()?;
     Ok(())
 }

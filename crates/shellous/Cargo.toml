@@ -13,11 +13,16 @@ logging = ["dep:tracing-subscriber"]
 shellous-wayland.workspace   = true
 shellous-gfx.workspace       = true
 shellous-reactive.workspace  = true
+shellous-ui.workspace        = true
 calloop.workspace            = true
 slotmap.workspace            = true
 thiserror.workspace          = true
 tracing.workspace            = true
 tracing-subscriber           = { workspace = true, optional = true }
+
+[dev-dependencies]
+# examples only: local time for the clock
+chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 
 [lints]
 workspace = true

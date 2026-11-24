@@ -23,6 +23,9 @@ pub enum GfxError {
 
     #[error("Invalid surface size {width}x{height}: both sides must be non-zero")]
     InvalidSize { width: u32, height: u32 },
+
+    #[error("Shader compile/link failed: {0}")]
+    Shader(String),
 }
 
 /// Attaches the failing EGL function name to the error.

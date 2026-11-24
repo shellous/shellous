@@ -5,8 +5,10 @@
 mod error;
 pub mod gl;
 mod gpu;
+mod quad;
 mod vendor;
 
 pub use error::GfxError;
 pub use gpu::{Gpu, GpuOptions, GpuSurface};
+pub use quad::{AtlasUpload, Quad};
 pub use shellous_types::{Rect, Rgba, Size};

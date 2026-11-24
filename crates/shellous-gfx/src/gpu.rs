@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, c_void};
 use std::ptr;
 use std::rc::Rc;
@@ -10,6 +10,7 @@ use wayland_egl::WlEglSurface;
 
 use crate::error::{EglContext, GfxError};
 use crate::gl;
+use crate::quad::{AtlasUpload, Quad, QuadRenderer};
 
 type Egl = egl::DynamicInstance<egl::EGL1_5>;
 
@@ -98,6 +99,8 @@ fn has_extension(egl: &Egl, display: egl::Display, name: &str) -> bool {
 pub struct Gpu {
     shared: Rc<EglShared>,
     gl: gl::Gles2,
+    /// Created on first use, when a context is current.
+    quads: RefCell<Option<QuadRenderer>>,
 }
 
 impl Gpu {
@@ -202,7 +205,7 @@ impl Gpu {
             swap_with_damage,
             buffer_age,
         });
-        let gpu = Self { shared, gl };
+        let gpu = Self { shared, gl, quads: RefCell::new(None) };
         gpu.log_renderer();
         Ok(gpu)
     }
@@ -281,6 +284,30 @@ impl Gpu {
             self.gl.Viewport(0, 0, w, h);
             self.gl.ClearColor(c.r, c.g, c.b, c.a);
             self.gl.Clear(gl::COLOR_BUFFER_BIT);
+        }
+        Ok(())
+    }
+
+    /// Draws rounded rectangles over the current contents, in order (later
+    /// on top), in one draw call. Coordinates are buffer pixels.
+    ///
+    /// `atlas` carries new glyph pixels for [`Quad::glyph`] quads; only its
+    /// dirty region is uploaded. The atlas texture is shared by all surfaces.
+    pub fn draw_quads(&self, surface: &GpuSurface, quads: &[Quad], atlas: Option<AtlasUpload<'_>>) -> Result<(), GfxError> {
+        if quads.is_empty() && atlas.is_none() {
+            return Ok(());
+        }
+        self.make_current(surface)?;
+        let (w, h) = checked_size(surface.size)?;
+        let mut renderer = self.quads.borrow_mut();
+        if renderer.is_none() {
+            *renderer = Some(QuadRenderer::new(&self.gl)?);
+        }
+        if let Some(renderer) = renderer.as_mut() {
+            if let Some(atlas) = atlas {
+                renderer.upload_atlas(&self.gl, atlas);
+            }
+            renderer.draw(&self.gl, w, h, quads);
         }
         Ok(())
     }

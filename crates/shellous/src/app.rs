@@ -7,6 +7,7 @@ use calloop::{EventLoop, EventSource, LoopSignal, RegistrationToken};
 use shellous_gfx::{GfxError, Gpu, GpuOptions, GpuSurface, gl};
 use shellous_reactive::{Observer, batch};
 use shellous_wayland::{Rgba, Size, SurfaceConfig, SurfaceId, Wayland, WaylandEvent};
+use shellous_ui::{Damage, Ui, View};
 use slotmap::SecondaryMap;
 
 use crate::error::{BoxError, Error};
@@ -27,6 +28,8 @@ struct Slot {
     dirty: bool,
     /// The last draw asked for another frame.
     animating: bool,
+    /// Mounted view, drawn before `on_draw`.
+    ui: Option<Ui>,
 }
 
 /// Everything a callback can act on: surfaces, the Wayland connection, the loop.
@@ -48,8 +51,31 @@ impl Shell {
         let id = self.wayland.create_surface(config)?;
         let redraws = Rc::clone(&self.redraws);
         let observer = Observer::new(move || redraws.borrow_mut().push(id));
-        self.slots.insert(id, Slot { gpu: None, observer, dirty: false, animating: false });
+        self.slots.insert(id, Slot { gpu: None, observer, dirty: false, animating: false, ui: None });
         Ok(id)
+    }
+
+    /// Shows `view` on surface `id`, replacing any view mounted before.
+    ///
+    /// The view is built once. After that, a change to a signal one of its
+    /// props reads updates that prop and redraws the surface: no rebuild.
+    /// Pointer hover and clicks are routed to it. The surface is cleared to
+    /// transparent before the view draws, then [`App::on_draw`] (if set)
+    /// draws on top.
+    pub fn mount(&mut self, id: SurfaceId, view: impl View) -> Result<(), Error> {
+        let slot = self.slots.get_mut(id).ok_or(Error::SurfaceNotFound(id))?;
+        // The old view's effects are disposed when it drops.
+        slot.ui = Some(Ui::new(view));
+        slot.dirty = true;
+        Ok(())
+    }
+
+    /// Removes the view mounted on `id`, if any.
+    pub fn unmount(&mut self, id: SurfaceId) {
+        if let Some(slot) = self.slots.get_mut(id) {
+            slot.ui = None;
+            slot.dirty = true;
+        }
     }
 
     /// Destroys a surface and its GPU buffer.
@@ -126,9 +152,30 @@ impl Shell {
                     slot.dirty |= slot.animating;
                 }
             }
+            // Pointer input goes to the mounted view. Handlers write signals;
+            // the batch around event handling applies them once.
+            WaylandEvent::PointerEnter { surface, x, y, .. } | WaylandEvent::PointerMotion { surface, x, y, .. } => {
+                if let Some(ui) = self.ui_mut(surface) {
+                    ui.pointer_move(x, y);
+                }
+            }
+            WaylandEvent::PointerLeave { surface, .. } => {
+                if let Some(ui) = self.ui_mut(surface) {
+                    ui.pointer_leave();
+                }
+            }
+            WaylandEvent::PointerButton { surface, button, pressed, .. } => {
+                if let Some(ui) = self.ui_mut(surface) {
+                    ui.pointer_button(button, pressed);
+                }
+            }
             _ => {}
         }
         Ok(())
+    }
+
+    fn ui_mut(&mut self, id: SurfaceId) -> Option<&mut Ui> {
+        self.slots.get_mut(id)?.ui.as_mut()
     }
 }
 
@@ -238,16 +285,52 @@ impl<D> State<D> {
             };
             let result = (|| -> Result<(), BoxError> {
                 gpu.make_current(gpu_surface)?;
-                if let Some(on_draw) = &mut self.on_draw {
-                    slot.observer.track(|| on_draw(&mut frame, &mut self.data))?;
-                }
+                let (size, scale) = (frame.size, frame.scale);
+                let (ui, on_draw, data) = (&mut slot.ui, &mut self.on_draw, &mut self.data);
+
+                // Everything read here is tracked: a change redraws the surface.
+                let damage = slot.observer.track(|| -> Result<Damage, BoxError> {
+                    // `on_draw` paints over the whole buffer, so with it the
+                    // view must be drawn in full every time.
+                    let custom = on_draw.is_some();
+                    let mut damage = match ui {
+                        Some(ui) => ui.paint(size, scale, |quads, damage, atlas| -> Result<Damage, GfxError> {
+                            if custom || *damage != Damage::None {
+                                gpu.clear(gpu_surface, Rgba::TRANSPARENT)?;
+                                gpu.draw_quads(gpu_surface, quads, atlas)?;
+                            } else if atlas.is_some() {
+                                // Nothing to draw here, but the shared atlas
+                                // texture still needs the new glyphs.
+                                gpu.draw_quads(gpu_surface, &[], atlas)?;
+                            }
+                            Ok(damage.clone())
+                        })?,
+                        None => {
+                            // Nothing mounted: map the surface with a clear buffer.
+                            gpu.clear(gpu_surface, Rgba::TRANSPARENT)?;
+                            Damage::Full
+                        }
+                    };
+                    if let Some(on_draw) = on_draw {
+                        on_draw(&mut frame, data)?;
+                        damage = Damage::Full;
+                    }
+                    Ok(damage)
+                })?;
+
                 slot.animating = frame.animate;
                 // Only animations need the next frame. A static surface asks
                 // for nothing, so the compositor never wakes us.
                 if slot.animating {
                     wayland.request_frame(id)?;
                 }
-                gpu.present(gpu_surface)?; // commits, sending the frame request too
+                // Presenting commits, sending the frame request too.
+                match &damage {
+                    // A prop was set to its current value: nothing to show.
+                    Damage::None if !slot.animating => {}
+                    Damage::Partial(rects) => gpu.present_with_damage(gpu_surface, rects)?,
+                    Damage::None | Damage::Full => gpu.present(gpu_surface)?,
+                }
                 Ok(())
             })();
             if let Err(e) = result {

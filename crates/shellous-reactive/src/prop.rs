@@ -35,6 +35,15 @@ impl<T: 'static> Prop<T> {
         }
     }
 
+    /// Converts the value. A static prop is converted once, now; a dynamic
+    /// one on every read.
+    pub fn map<U: 'static>(self, f: impl Fn(T) -> U + 'static) -> Prop<U> {
+        match self {
+            Self::Static(v) => Prop::Static(f(v)),
+            Self::Dynamic(g) => Prop::Dynamic(Rc::new(move || f(g()))),
+        }
+    }
+
     pub fn is_static(&self) -> bool {
         matches!(self, Self::Static(_))
     }

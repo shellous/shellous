@@ -39,11 +39,16 @@ pub use error::{BoxError, Error};
 pub use calloop;
 pub use shellous_gfx as gfx;
 pub use shellous_reactive as reactive;
+pub use shellous_ui as ui;
 pub use shellous_wayland as wayland;
 
 pub use shellous_reactive::{
     Effect, IntoProp, Memo, Observer, Owner, Prop, ReadSignal, Signal, batch, create_root, effect, memo,
     on_cleanup, signal, untrack,
+};
+pub use shellous_ui::{
+    Align, Damage, Element, Font, FontError, Justify, Length, Ui, View, column, fill, pct, rect, row, set_default_font,
+    spacer, stack, text,
 };
 pub use shellous_wayland::{
     KeyboardInteractivity, Layer, LayerAnchor, LayerConfig, Margin, OutputId, OutputInfo, Rect, Rgba, ScrollAxis,
