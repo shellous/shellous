@@ -283,6 +283,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "shellous-reactive"
+version = "0.1.0"
+dependencies = [
+ "slotmap",
+]
+
+[[package]]
 name = "shellous-types"
 version = "0.1.0"
 

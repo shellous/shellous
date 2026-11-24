@@ -1,0 +1,31 @@
+//! Fine-grained reactivity for shellous.
+//!
+//! [`Signal`]s hold state, [`Memo`]s derive and cache it, [`effect`]s react
+//! to it. A change reruns only the effects that read the changed value, and
+//! only if a value they depend on really changed: no view rebuild, no diffing.
+//!
+//! ```
+//! use shellous_reactive::{signal, memo, effect};
+//!
+//! let workspace = signal(1);
+//! let label = memo(move || format!("ws {}", workspace.get()));
+//! effect(move || println!("{}", label.get())); // prints "ws 1"
+//! workspace.set(2);                              // prints "ws 2"
+//! workspace.set(2);                              // label unchanged: prints nothing
+//! ```
+//!
+//! Single-threaded: each thread has its own graph, and handles are `!Send`.
+
+mod effect;
+mod memo;
+mod owner;
+mod runtime;
+mod signal;
+
+pub use effect::{Effect, effect};
+pub use memo::{Memo, memo};
+pub use owner::{Owner, batch, create_root, on_cleanup, untrack};
+pub use signal::{ReadSignal, Signal, signal};
+
+#[cfg(test)]
+mod tests;

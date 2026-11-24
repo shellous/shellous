@@ -11,6 +11,7 @@ license = "Apache-2.0"
 shellous-wayland = { path = "crates/shellous-wayland" }
 shellous-gfx     = { path = "crates/shellous-gfx" }
 shellous-types   = { path = "crates/shellous-types" }
+shellous-reactive = { path = "crates/shellous-reactive" }
 
 # event loop
 calloop = "0.14.5"
