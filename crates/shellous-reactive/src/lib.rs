@@ -1,8 +1,9 @@
 //! Fine-grained reactivity for shellous.
 //!
 //! [`Signal`]s hold state, [`Memo`]s derive and cache it, [`effect`]s react
-//! to it. A change reruns only the effects that read the changed value, and
-//! only if a value they depend on really changed: no view rebuild, no diffing.
+//! to it, and [`Observer`]s let non-`'static` code (a renderer) subscribe.
+//! A change reruns only the effects that read the changed value, and only if
+//! a value they depend on really changed: no view rebuild, no diffing.
 //!
 //! ```
 //! use shellous_reactive::{signal, memo, effect};
@@ -18,13 +19,17 @@
 
 mod effect;
 mod memo;
+mod observer;
 mod owner;
+mod prop;
 mod runtime;
 mod signal;
 
 pub use effect::{Effect, effect};
 pub use memo::{Memo, memo};
+pub use observer::Observer;
 pub use owner::{Owner, batch, create_root, on_cleanup, untrack};
+pub use prop::{FnMarker, IntoProp, Prop, ReactiveMarker, StaticMarker};
 pub use signal::{ReadSignal, Signal, signal};
 
 #[cfg(test)]

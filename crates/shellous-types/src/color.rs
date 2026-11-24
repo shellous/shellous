@@ -1,4 +1,8 @@
-/// Linear RGBA color with straight (non-premultiplied) alpha, components in `0.0..=1.0`.
+/// RGBA color with straight (non-premultiplied) alpha, components in `0.0..=1.0`.
+///
+/// Channels are sRGB-encoded, as in CSS and hex codes, and are written to the
+/// framebuffer as-is. Blending and [`Rgba::lerp`] therefore happen in sRGB
+/// space, which matches how browsers and most toolkits blend.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Rgba {
     pub r: f32,
@@ -16,7 +20,7 @@ impl Rgba {
         Self { r, g, b, a }
     }
 
-    /// From 8-bit sRGB-style hex, e.g. `Rgba::hex(0x1e1e2eff)`.
+    /// From 8-bit `0xRRGGBBAA` hex, e.g. `Rgba::hex(0x1e1e2eff)`.
     pub const fn hex(rgba: u32) -> Self {
         Self::new(channel(rgba, 24), channel(rgba, 16), channel(rgba, 8), channel(rgba, 0))
     }

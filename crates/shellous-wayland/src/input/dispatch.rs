@@ -67,7 +67,8 @@ impl Dispatch<WlPointer, SeatId> for WaylandState {
                 WaylandEvent::PointerScroll { seat: seat_id, surface, axis, value, time }
             }
 
-            // Frame, AxisSource, AxisStop, AxisDiscrete, AxisValue120: not needed yet.
+            // TODO: group axis events by `wl_pointer.frame` and use `axis_value120`
+            // (v8) for discrete wheel steps once scroll widgets need them.
             _ => return,
         };
 

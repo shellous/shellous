@@ -18,7 +18,9 @@ pub(crate) struct Extensions {
 impl Extensions {
     pub(crate) fn attach(ctx: &Ctx, wl_surface: &WlSurface, id: SurfaceId) -> Self {
         Self {
+            // Fractional scale is useless without a viewport to apply it.
             fractional_scale: ctx.globals.fractional_scale.as_ref()
+                .filter(|_| ctx.globals.viewporter.is_some())
                 .map(|m| m.get_fractional_scale(wl_surface, ctx.qh, id)),
             viewport: ctx.globals.viewporter.as_ref()
                 .map(|v| v.get_viewport(wl_surface, ctx.qh, ())),

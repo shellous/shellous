@@ -1,5 +1,4 @@
 use std::io::ErrorKind;
-use std::os::fd::{AsFd, BorrowedFd};
 
 use shellous_types::Rect;
 use wayland_client::backend::WaylandError as BackendError;
@@ -17,7 +16,8 @@ use crate::error::WaylandError;
 /// Connection to the compositor plus all protocol state.
 ///
 /// With `calloop`, insert [`Wayland::event_source`] into the loop and keep
-/// this struct in the loop's shared data:
+/// this struct in the loop's shared data. The callback must drain every
+/// event, or the loop keeps waking:
 ///
 /// ```ignore
 /// handle.insert_source(app.wayland.event_source(), |(), _, app: &mut App| {
@@ -32,17 +32,22 @@ pub struct Wayland {
     connection: Connection,
     event_queue: EventQueue<WaylandState>,
     state: WaylandState,
+    main_device: Option<u64>,
 }
 
 impl Wayland {
+    /// Connects to `$WAYLAND_DISPLAY`, binds globals and asks which GPU the
+    /// compositor uses (one roundtrip). Initial output and seat events are
+    /// queued, ready for [`Wayland::next_event`].
     pub fn connect() -> Result<Self, WaylandError> {
         let connection = Connection::connect_to_env()?;
 
-        let (global_list, event_queue) =
+        let (global_list, mut event_queue) =
             registry_queue_init::<WaylandState>(&connection)?;
 
         let queue_handle = event_queue.handle();
-        let state = WaylandState::new(&global_list, queue_handle)?;
+        let mut state = WaylandState::new(&global_list, queue_handle)?;
+        let main_device = crate::dmabuf::query_main_device(&global_list, &mut event_queue, &mut state)?;
 
         tracing::info!(
             display = std::env::var("WAYLAND_DISPLAY").as_deref().unwrap_or("wayland-0"),
@@ -53,25 +58,18 @@ impl Wayland {
             connection,
             event_queue,
             state,
+            main_device,
         })
     }
 
     /// A `calloop` source that wakes the loop when Wayland events arrive and
     /// flushes requests before the loop sleeps.
     pub fn event_source(&self) -> WaylandSource {
-        WaylandSource::new(self.connection.clone())
-    }
-
-    pub fn dispatch_pending(&mut self) -> Result<usize, WaylandError> {
-        Ok(self.event_queue.dispatch_pending(&mut self.state)?)
-    }
-
-    pub fn blocking_dispatch(&mut self) -> Result<usize, WaylandError> {
-        Ok(self.event_queue.blocking_dispatch(&mut self.state)?)
+        WaylandSource::new(self.connection.clone(), self.state.has_events_flag())
     }
 
     /// Non-blocking: reads whatever is on the socket, then dispatches it.
-    /// Call this when the fd from `as_fd()` becomes readable.
+    /// Call this when the [`WaylandSource`] fires.
     pub fn read_and_dispatch(&mut self) -> Result<usize, WaylandError> {
         if let Some(guard) = self.event_queue.prepare_read() {
             match guard.read() {
@@ -93,6 +91,8 @@ impl Wayland {
         &self.connection
     }
 
+    /// Sends queued requests now. The [`WaylandSource`] already does this
+    /// before the loop sleeps; call it when not running a loop (e.g. on exit).
     pub fn flush(&self) -> Result<(), WaylandError> {
         Ok(self.connection.flush()?)
     }
@@ -103,9 +103,10 @@ impl Wayland {
         self.state.pop_event()
     }
 
-    /// Returns every event queued since the last call, in arrival order.
-    pub fn poll_events(&mut self) -> impl Iterator<Item = WaylandEvent> + '_ {
-        self.state.drain_events()
+    /// The `dev_t` of the GPU the compositor renders with, from dmabuf
+    /// feedback. `None` if the compositor does not say.
+    pub fn main_device(&self) -> Option<u64> {
+        self.main_device
     }
 
     pub fn create_surface(&mut self, config: impl Into<SurfaceConfig>) -> Result<SurfaceId, WaylandError> {
@@ -146,11 +147,5 @@ impl Wayland {
     /// Outputs that have sent their initial info.
     pub fn outputs(&self) -> impl Iterator<Item = (OutputId, &OutputInfo)> {
         self.state.outputs().iter()
-    }
-}
-
-impl AsFd for Wayland {
-    fn as_fd(&self) -> BorrowedFd<'_> {
-        self.connection.as_fd()
     }
 }

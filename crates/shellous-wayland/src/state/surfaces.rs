@@ -1,5 +1,5 @@
 use wayland_client::protocol::wl_surface::{self, WlSurface};
-use wayland_client::{Connection, Dispatch, QueueHandle, delegate_noop};
+use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, delegate_noop};
 use wayland_protocols::xdg::shell::client::xdg_wm_base::{self, XdgWmBase};
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::ZwlrLayerShellV1;
 
@@ -35,12 +35,20 @@ impl Dispatch<WlSurface, SurfaceId> for WaylandState {
     ) {
         // Integer scale (wl_surface v6) is only a fallback for compositors
         // without wp_fractional_scale_v1, which reports the exact scale.
-        if let wl_surface::Event::PreferredBufferScale { factor } = event
-            && !state.has_fractional_scale()
-            && let Some(surface) = state.surface_mut(*id)
-            && surface.set_scale(f64::from(factor))
-        {
-            state.push_event(WaylandEvent::SurfaceScaleChanged { id: *id, scale: f64::from(factor) });
+        let wl_surface::Event::PreferredBufferScale { factor } = event else { return };
+        if state.uses_fractional_scale() {
+            return;
         }
+        let has_viewporter = state.has_viewporter();
+        let Some(surface) = state.surface_mut(*id) else { return };
+        if !surface.set_scale(f64::from(factor)) {
+            return;
+        }
+        // With a viewport, its destination maps the buffer to logical size.
+        // Without one, the compositor must be told the buffer scale.
+        if !has_viewporter && surface.wl_surface().version() >= 3 {
+            surface.wl_surface().set_buffer_scale(factor);
+        }
+        state.push_event(WaylandEvent::SurfaceScaleChanged { id: *id, scale: f64::from(factor) });
     }
 }

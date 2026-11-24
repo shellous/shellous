@@ -2,7 +2,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1;
 
 use crate::error::WaylandError;
 
-#[derive(Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum KeyboardInteractivity {
     /// Never receives keyboard focus (bars, overlays).
     #[default]

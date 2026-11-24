@@ -1,8 +1,8 @@
 mod manager;
-mod output;
+mod state;
 
 pub(crate) use manager::OutputManager;
-pub(crate) use output::Output;
+pub(crate) use state::Output;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct OutputId(pub(crate) u32);

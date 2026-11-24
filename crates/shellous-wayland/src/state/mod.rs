@@ -1,7 +1,9 @@
 mod registry;
 mod surfaces;
 
+use std::cell::Cell;
 use std::collections::VecDeque;
+use std::rc::Rc;
 
 use shellous_types::Rect;
 use wayland_client::globals::GlobalList;
@@ -30,6 +32,11 @@ pub(crate) struct WaylandState {
     outputs: OutputManager,
     seats: SeatManager,
     events: VecDeque<WaylandEvent>,
+    /// True while `events` is non-empty. Shared with `WaylandSource`, so the
+    /// loop never sleeps while events wait in the queue.
+    has_events: Rc<Cell<bool>>,
+    /// From dmabuf feedback during `connect`.
+    main_device: Option<u64>,
 }
 
 /// Region kinds a surface can set; see `wl_surface.set_opaque_region`.
@@ -52,6 +59,8 @@ impl WaylandState {
             outputs: OutputManager::default(),
             seats: SeatManager::default(),
             events: VecDeque::new(),
+            has_events: Rc::new(Cell::new(false)),
+            main_device: None,
         };
 
         // Seats and outputs can come and go, so they are bound one by one,
@@ -199,8 +208,14 @@ impl WaylandState {
         &mut self.outputs
     }
 
-    pub(crate) fn has_fractional_scale(&self) -> bool {
-        self.globals.fractional_scale.is_some()
+    /// Fractional scale needs a viewport to apply the scale, so it counts
+    /// only when both globals exist.
+    pub(crate) fn uses_fractional_scale(&self) -> bool {
+        self.globals.fractional_scale.is_some() && self.globals.viewporter.is_some()
+    }
+
+    pub(crate) fn has_viewporter(&self) -> bool {
+        self.globals.viewporter.is_some()
     }
 
     pub(crate) fn push_event(&mut self, event: WaylandEvent) {
@@ -210,15 +225,27 @@ impl WaylandState {
             tracing::debug!(?event, "queued");
         }
         self.events.push_back(event);
+        self.has_events.set(true);
     }
 
     pub(crate) fn pop_event(&mut self) -> Option<WaylandEvent> {
-        self.events.pop_front()
+        let event = self.events.pop_front();
+        if self.events.is_empty() {
+            self.has_events.set(false);
+        }
+        event
     }
 
-    /// Removes all queued events in arrival order, keeping the buffer's capacity.
-    pub(crate) fn drain_events(&mut self) -> std::collections::vec_deque::Drain<'_, WaylandEvent> {
-        self.events.drain(..)
+    pub(crate) fn has_events_flag(&self) -> Rc<Cell<bool>> {
+        Rc::clone(&self.has_events)
+    }
+
+    pub(crate) fn set_main_device(&mut self, device: u64) {
+        self.main_device = Some(device);
+    }
+
+    pub(crate) fn take_main_device(&mut self) -> Option<u64> {
+        self.main_device.take()
     }
 
     pub(crate) fn get_seat_mut(&mut self, id: SeatId) -> Option<&mut Seat> {

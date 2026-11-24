@@ -1,5 +1,4 @@
 mod layer;
-// TODO: mod toplevel;
 mod xdg;
 
 pub(crate) use layer::LayerRole;

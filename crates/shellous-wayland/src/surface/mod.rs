@@ -6,7 +6,7 @@ mod manager;
 mod margin;
 mod role;
 mod state;
-mod surface;
+mod object;
 
 pub use config::{
     KeyboardInteractivity,
@@ -20,7 +20,7 @@ pub use config::{
 };
 pub use id::SurfaceId;
 pub use margin::Margin;
-pub use surface::Surface;
+pub use object::Surface;
 pub use state::SurfaceState;
 
 pub(crate) use configure::Configure;

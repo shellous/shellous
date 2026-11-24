@@ -263,10 +263,12 @@ version = "0.1.0"
 dependencies = [
  "calloop",
  "shellous-gfx",
+ "shellous-reactive",
  "shellous-wayland",
+ "slotmap",
+ "thiserror",
  "tracing",
  "tracing-subscriber",
- "wayland-protocols",
 ]
 
 [[package]]

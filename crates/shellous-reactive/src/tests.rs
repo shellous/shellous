@@ -3,7 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use crate::runtime::node_count;
+use crate::runtime::{edge_counts, node_count};
 use crate::*;
 
 /// Shared run counter for closures.
@@ -343,7 +343,169 @@ fn timing() {
     });
     let batch_all = t.elapsed();
 
+    let theme = signal(0u32);
+    for _ in 0..1000 {
+        effect(move || {
+            std::hint::black_box(theme.get());
+        });
+    }
+    let t = Instant::now();
+    for _ in 0..100 {
+        theme.update(|v| *v += 1);
+    }
+    let fan_out = t.elapsed() / 100;
+
     println!("create 10k signal+effect pairs: {create:?}");
     println!("set one signal (1 effect reruns): {:?} per set", set / 100_000);
     println!("batch-update all 10k (10k effects rerun): {batch_all:?}");
+    println!("1 signal -> 1k effects, all rerun: {fan_out:?} per set");
+}
+
+#[test]
+fn stable_reruns_keep_edges() {
+    let a = signal(0);
+    let b = signal(0);
+    let runs = counter();
+    effect({
+        let runs = runs.clone();
+        move || {
+            a.get();
+            b.get();
+            a.get(); // duplicate read is not a second edge
+            runs.set(runs.get() + 1);
+        }
+    });
+    let edges = edge_counts();
+    assert_eq!(edges, (2, 2));
+    for i in 1..=1000 {
+        a.set(i);
+    }
+    assert_eq!(runs.get(), 1001);
+    assert_eq!(edge_counts(), edges);
+}
+
+#[test]
+fn reordered_and_dropped_sources_are_retracked() {
+    let flip = signal(false);
+    let a = signal(0);
+    let b = signal(0);
+    let c = signal(0);
+    let runs = counter();
+    effect({
+        let runs = runs.clone();
+        move || {
+            runs.set(runs.get() + 1);
+            if flip.get() {
+                b.get();
+                a.get();
+            } else {
+                a.get();
+                b.get();
+                c.get();
+            }
+        }
+    });
+    assert_eq!(edge_counts(), (4, 4));
+    flip.set(true);
+    assert_eq!(edge_counts(), (3, 3), "c dropped, a/b reordered");
+    c.set(1);
+    assert_eq!(runs.get(), 2, "dropped source no longer reruns the effect");
+    a.set(1);
+    b.set(1);
+    assert_eq!(runs.get(), 4);
+    flip.set(false);
+    c.set(2);
+    assert_eq!(runs.get(), 6, "c tracked again");
+    assert_eq!(edge_counts(), (4, 4));
+}
+
+#[test]
+fn disposing_a_source_keeps_edges_consistent() {
+    let keep = signal(0);
+    let ((gone, runs), owner) = create_root(|| {
+        let gone = signal(0);
+        let runs = counter();
+        (gone, runs)
+    });
+    effect({
+        let runs = runs.clone();
+        move || {
+            runs.set(runs.get() + 1);
+            if gone.is_alive() {
+                gone.get();
+            }
+            keep.get();
+        }
+    });
+    owner.dispose();
+    let (sources, subscribers) = edge_counts();
+    assert_eq!(sources, subscribers);
+    keep.set(1);
+    assert_eq!(runs.get(), 2);
+    assert_eq!(edge_counts(), (1, 1));
+}
+
+#[test]
+fn observer_notifies_once_and_only_on_real_change() {
+    let s = signal(1);
+    let parity = memo(move || s.get() % 2);
+    let hits = counter();
+    let observer = Observer::new({
+        let hits = hits.clone();
+        move || hits.set(hits.get() + 1)
+    });
+    observer.track(|| parity.get());
+    s.set(3); // parity unchanged
+    assert_eq!(hits.get(), 0);
+    s.set(4);
+    assert_eq!(hits.get(), 1);
+    s.set(6); // not retracked yet, but still subscribed: parity unchanged
+    assert_eq!(hits.get(), 1);
+    s.set(7);
+    assert_eq!(hits.get(), 1, "notified once until tracked again");
+    observer.track(|| parity.get());
+    s.set(8);
+    assert_eq!(hits.get(), 2);
+    observer.dispose();
+    s.set(9);
+    assert_eq!(hits.get(), 2);
+}
+
+#[test]
+fn observer_retracks_and_is_not_owned() {
+    let a = signal(0);
+    let b = signal(0);
+    let hits = counter();
+    let (observer, owner) = create_root(|| {
+        Observer::new({
+            let hits = hits.clone();
+            move || hits.set(hits.get() + 1)
+        })
+    });
+    owner.dispose();
+    assert!(observer.is_alive(), "observers ignore the current owner");
+    observer.track(|| a.get());
+    observer.track(|| b.get());
+    a.set(1);
+    assert_eq!(hits.get(), 0, "a is no longer tracked");
+    b.set(1);
+    assert_eq!(hits.get(), 1);
+}
+
+#[test]
+fn prop_bind_static_and_dynamic() {
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let push = |seen: &Rc<RefCell<Vec<u32>>>| {
+        let seen = seen.clone();
+        move |v| seen.borrow_mut().push(v)
+    };
+    let before = node_count();
+    assert!(IntoProp::<u32, _>::into_prop(5u32).bind(push(&seen)).is_none());
+    assert_eq!(node_count(), before, "static props create no nodes");
+
+    let n = signal(1u32);
+    n.into_prop().bind(push(&seen));
+    (move || n.get() * 10).into_prop().bind(push(&seen));
+    n.set(2);
+    assert_eq!(*seen.borrow(), vec![5, 1, 10, 2, 20]);
 }

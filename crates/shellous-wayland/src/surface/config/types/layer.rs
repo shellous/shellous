@@ -1,8 +1,10 @@
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::Layer as WlLayer;
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Layer {
     Background,
     Bottom,
+    #[default]
     Top,
     Overlay,
 }

@@ -24,7 +24,7 @@ impl LayerConfig {
             namespace: namespace.into(),
             layer: Layer::Top,
             anchor: LayerAnchor::NONE,
-            size: Size::new(0, 0),
+            size: Size::ZERO,
             margin: Margin::default(),
             exclusive_zone: 0,
             keyboard_interactivity: KeyboardInteractivity::None,

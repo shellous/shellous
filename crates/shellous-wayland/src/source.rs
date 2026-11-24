@@ -1,4 +1,6 @@
+use std::cell::Cell;
 use std::io::ErrorKind;
+use std::rc::Rc;
 
 use calloop::{EventSource, Interest, Mode, Poll, PostAction, Readiness, Token, TokenFactory};
 use wayland_client::Connection;
@@ -8,21 +10,24 @@ use crate::error::WaylandError;
 
 /// `calloop` event source for the Wayland socket.
 ///
-/// It fires when the socket is readable, or when events are already queued
-/// (for example after EGL read the socket during `eglSwapBuffers`). The
+/// It fires when the socket is readable, when events are already queued in
+/// libwayland (for example after EGL read the socket during
+/// `eglSwapBuffers`), or when [`WaylandEvent`](crate::WaylandEvent)s are
+/// waiting for [`Wayland::next_event`](crate::Wayland::next_event). The
 /// callback should call [`Wayland::read_and_dispatch`](crate::Wayland::read_and_dispatch)
-/// and then drain events with [`Wayland::next_event`](crate::Wayland::next_event).
+/// and then drain events with `next_event`.
 ///
 /// Before the loop sleeps, the source flushes outgoing requests, so requests
 /// made anywhere in the loop iteration reach the compositor.
 pub struct WaylandSource {
     connection: Connection,
+    has_events: Rc<Cell<bool>>,
     token: Option<Token>,
 }
 
 impl WaylandSource {
-    pub(crate) fn new(connection: Connection) -> Self {
-        Self { connection, token: None }
+    pub(crate) fn new(connection: Connection, has_events: Rc<Cell<bool>>) -> Self {
+        Self { connection, has_events, token: None }
     }
 }
 
@@ -84,8 +89,15 @@ impl EventSource for WaylandSource {
             tracing::debug!("Wayland send buffer full, retrying flush next iteration");
         }
 
-        // `prepare_read` fails when events are already queued. The fd will not
-        // wake us for those, so report a synthetic readiness instead.
+        // Events dispatched outside the callback (e.g. during `connect`)
+        // wait in our queue; the fd will not wake us for them.
+        if self.has_events.get() {
+            tracing::trace!("shellous events queued, waking loop");
+            return Ok(self.token.map(|t| (READABLE, t)));
+        }
+
+        // `prepare_read` fails when events are already queued in libwayland.
+        // The fd will not wake us for those either.
         match self.connection.prepare_read() {
             Some(_guard) => Ok(None), // dropping the guard cancels the read
             None => {

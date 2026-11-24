@@ -5,7 +5,8 @@
 mod error;
 pub mod gl;
 mod gpu;
+mod vendor;
 
 pub use error::GfxError;
-pub use gpu::{Gpu, GpuSurface};
-pub use shellous_types::{Rgba, Size};
+pub use gpu::{Gpu, GpuOptions, GpuSurface};
+pub use shellous_types::{Rect, Rgba, Size};

@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use khronos_egl as egl;
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
-use shellous_types::{Rgba, Size};
+use shellous_types::{Rect, Rgba, Size};
 use wayland_egl::WlEglSurface;
 
 use crate::error::{EglContext, GfxError};
@@ -15,7 +15,16 @@ type Egl = egl::DynamicInstance<egl::EGL1_5>;
 
 /// `EGL_PLATFORM_WAYLAND_KHR`, not exported by khronos-egl.
 const PLATFORM_WAYLAND_KHR: egl::Enum = 0x31D8;
+/// `EGL_CONTEXT_OPENGL_NO_ERROR_KHR` (`EGL_KHR_create_context_no_error`).
+const CONTEXT_OPENGL_NO_ERROR_KHR: egl::Int = 0x31B3;
+/// `EGL_BUFFER_AGE_EXT` (`EGL_EXT_buffer_age`).
+const BUFFER_AGE_EXT: egl::Int = 0x313D;
 
+/// `eglSwapBuffersWithDamageKHR` / `EXT`: same signature.
+type SwapWithDamage =
+    unsafe extern "system" fn(egl::EGLDisplay, egl::EGLSurface, *const egl::Int, egl::Int) -> egl::Boolean;
+
+#[rustfmt::skip]
 const CONFIG_ATTRIBS: [egl::Int; 13] = [
     egl::RED_SIZE, 8,
     egl::GREEN_SIZE, 8,
@@ -26,11 +35,16 @@ const CONFIG_ATTRIBS: [egl::Int; 13] = [
     egl::NONE,
 ];
 
-const CONTEXT_ATTRIBS: [egl::Int; 5] = [
-    egl::CONTEXT_MAJOR_VERSION, 3,
-    egl::CONTEXT_MINOR_VERSION, 0,
-    egl::NONE,
-];
+/// How [`Gpu::with_options`] sets up EGL.
+#[derive(Debug, Clone, Default)]
+pub struct GpuOptions {
+    /// `dev_t` of the compositor's GPU (from `Wayland::main_device`). When
+    /// set, only that GPU's EGL vendor library is loaded, which on hybrid
+    /// laptops keeps the NVIDIA driver (~100 MB) out of an iGPU shell.
+    pub main_device: Option<u64>,
+    /// Load every installed EGL vendor even when `main_device` is known.
+    pub load_all_vendors: bool,
+}
 
 /// EGL objects shared by the [`Gpu`] and every [`GpuSurface`]. Torn down
 /// when the last of them is dropped, so drop order between them is free.
@@ -41,6 +55,8 @@ struct EglShared {
     config: egl::Config,
     /// The EGLSurface bound as draw surface, to skip redundant `eglMakeCurrent`.
     current: Cell<Option<egl::Surface>>,
+    swap_with_damage: Option<SwapWithDamage>,
+    buffer_age: bool,
 }
 
 impl EglShared {
@@ -71,6 +87,11 @@ impl Drop for EglShared {
     }
 }
 
+fn has_extension(egl: &Egl, display: egl::Display, name: &str) -> bool {
+    egl.query_string(Some(display), egl::EXTENSIONS)
+        .is_ok_and(|ext| ext.to_bytes().split(|b| *b == b' ').any(|e| e == name.as_bytes()))
+}
+
 /// One EGL display and GLES 3.0 context, shared by all surfaces.
 ///
 /// Single-threaded by design (`!Send`): all GL work happens on the event loop thread.
@@ -80,16 +101,32 @@ pub struct Gpu {
 }
 
 impl Gpu {
+    /// [`Gpu::with_options`] with default options (all EGL vendors loaded).
+    ///
+    /// # Safety
+    ///
+    /// See [`Gpu::with_options`].
+    pub unsafe fn new(display: &impl HasDisplayHandle) -> Result<Self, GfxError> {
+        // SAFETY: forwarded to the caller.
+        unsafe { Self::with_options(display, GpuOptions::default()) }
+    }
+
     /// Loads libEGL and creates a GLES 3.0 context on the Wayland display.
     ///
     /// # Safety
     ///
     /// The Wayland display behind `display` must outlive the `Gpu` and every
-    /// [`GpuSurface`] created from it.
-    pub unsafe fn new(display: &impl HasDisplayHandle) -> Result<Self, GfxError> {
+    /// [`GpuSurface`] created from it. With `options.main_device` set, this
+    /// may set an environment variable, so no other thread may be running.
+    pub unsafe fn with_options(display: &impl HasDisplayHandle, options: GpuOptions) -> Result<Self, GfxError> {
         let RawDisplayHandle::Wayland(handle) = display.display_handle()?.as_raw() else {
             return Err(GfxError::UnsupportedPlatform);
         };
+
+        if let (Some(device), false) = (options.main_device, options.load_all_vendors) {
+            // SAFETY: the caller guarantees no other thread is running.
+            unsafe { crate::vendor::restrict_to_device(device) };
+        }
 
         // SAFETY: libEGL.so.1 is the standard EGL ABI.
         let egl = unsafe { Egl::load_required() }.map_err(|e| GfxError::LoadEgl(e.to_string()))?;
@@ -108,9 +145,24 @@ impl Gpu {
                 .choose_first_config(display, &CONFIG_ATTRIBS)
                 .call("eglChooseConfig")?
                 .ok_or(GfxError::NoConfig)?;
-            let context = egl
-                .create_context(display, config, None, &CONTEXT_ATTRIBS)
-                .call("eglCreateContext")?;
+
+            let mut attribs = vec![egl::CONTEXT_MAJOR_VERSION, 3, egl::CONTEXT_MINOR_VERSION, 0];
+            // Release builds skip GL error checking in the driver: less CPU per call.
+            let no_error = !cfg!(debug_assertions) && has_extension(&egl, display, "EGL_KHR_create_context_no_error");
+            if no_error {
+                attribs.extend([CONTEXT_OPENGL_NO_ERROR_KHR, egl::TRUE as egl::Int]);
+            }
+            attribs.push(egl::NONE);
+
+            let context = match egl.create_context(display, config, None, &attribs) {
+                Ok(c) => c,
+                Err(e) if no_error => {
+                    tracing::debug!(error = %e, "no-error context refused, retrying without");
+                    let plain = [egl::CONTEXT_MAJOR_VERSION, 3, egl::CONTEXT_MINOR_VERSION, 0, egl::NONE];
+                    egl.create_context(display, config, None, &plain).call("eglCreateContext")?
+                }
+                Err(e) => return Err(e).call("eglCreateContext"),
+            };
             Ok((config, context))
         };
         let (config, context) = match setup() {
@@ -121,14 +173,35 @@ impl Gpu {
             }
         };
 
-        let gl = gl::Gles2::load_with(|name| {
-            egl.get_proc_address(name).map_or(ptr::null(), |f| f as *const c_void)
-        });
+        let gl = gl::Gles2::load_with(|name| egl.get_proc_address(name).map_or(ptr::null(), |f| f as *const c_void));
+
+        let swap_with_damage = ["eglSwapBuffersWithDamageKHR", "eglSwapBuffersWithDamageEXT"]
+            .into_iter()
+            .zip(["EGL_KHR_swap_buffers_with_damage", "EGL_EXT_swap_buffers_with_damage"])
+            .filter(|(_, ext)| has_extension(&egl, display, ext))
+            .find_map(|(name, _)| egl.get_proc_address(name))
+            // SAFETY: both extensions define this exact signature.
+            .map(|f| unsafe { std::mem::transmute::<extern "system" fn(), SwapWithDamage>(f) });
+        let buffer_age = has_extension(&egl, display, "EGL_EXT_buffer_age");
 
         let vendor = egl.query_string(Some(display), egl::VENDOR).map(CStr::to_string_lossy);
-        tracing::debug!(egl_version = %format_args!("{major}.{minor}"), vendor = ?vendor.ok(), "EGL initialized");
+        tracing::debug!(
+            egl_version = %format_args!("{major}.{minor}"),
+            vendor = ?vendor.ok(),
+            swap_with_damage = swap_with_damage.is_some(),
+            buffer_age,
+            "EGL initialized"
+        );
 
-        let shared = Rc::new(EglShared { egl, display, context, config, current: Cell::new(None) });
+        let shared = Rc::new(EglShared {
+            egl,
+            display,
+            context,
+            config,
+            current: Cell::new(None),
+            swap_with_damage,
+            buffer_age,
+        });
         let gpu = Self { shared, gl };
         gpu.log_renderer();
         Ok(gpu)
@@ -138,11 +211,9 @@ impl Gpu {
     /// Needs a current context; uses `EGL_KHR_surfaceless_context` when available.
     fn log_renderer(&self) {
         let s = &self.shared;
-        let surfaceless = s
-            .egl
-            .query_string(Some(s.display), egl::EXTENSIONS)
-            .is_ok_and(|ext| ext.to_bytes().split(|b| *b == b' ').any(|e| e == b"EGL_KHR_surfaceless_context"));
-        if !surfaceless || s.egl.make_current(s.display, None, None, Some(s.context)).is_err() {
+        if !has_extension(&s.egl, s.display, "EGL_KHR_surfaceless_context")
+            || s.egl.make_current(s.display, None, None, Some(s.context)).is_err()
+        {
             return;
         }
 
@@ -166,11 +237,7 @@ impl Gpu {
     /// # Safety
     ///
     /// The `wl_surface` behind `window` must outlive the returned [`GpuSurface`].
-    pub unsafe fn create_surface(
-        &self,
-        window: &impl HasWindowHandle,
-        size: Size,
-    ) -> Result<GpuSurface, GfxError> {
+    pub unsafe fn create_surface(&self, window: &impl HasWindowHandle, size: Size) -> Result<GpuSurface, GfxError> {
         let RawWindowHandle::Wayland(handle) = window.window_handle()?.as_raw() else {
             return Err(GfxError::UnsupportedPlatform);
         };
@@ -182,10 +249,8 @@ impl Gpu {
             .map_err(|_| GfxError::InvalidSize { width: size.width, height: size.height })?;
 
         // SAFETY: the native window is a wl_egl_window on the same Wayland display.
-        let surface = unsafe {
-            s.egl.create_window_surface(s.display, s.config, window.ptr().cast_mut(), None)
-        }
-        .call("eglCreateWindowSurface")?;
+        let surface = unsafe { s.egl.create_window_surface(s.display, s.config, window.ptr().cast_mut(), None) }
+            .call("eglCreateWindowSurface")?;
 
         let gpu_surface = GpuSurface { shared: Rc::clone(s), surface, window, size };
         s.make_current(surface)?;
@@ -220,15 +285,57 @@ impl Gpu {
         Ok(())
     }
 
+    /// How many frames old the back buffer's contents are: 0 means unknown
+    /// (redraw everything), 1 means it holds the last frame, and so on.
+    /// Always 0 without `EGL_EXT_buffer_age`.
+    pub fn buffer_age(&self, surface: &GpuSurface) -> Result<u32, GfxError> {
+        if !self.shared.buffer_age {
+            return Ok(0);
+        }
+        self.make_current(surface)?;
+        let s = &self.shared;
+        let age = s.egl.query_surface(s.display, surface.surface, BUFFER_AGE_EXT).call("eglQuerySurface")?;
+        Ok(u32::try_from(age).unwrap_or(0))
+    }
+
     /// Presents the frame: attaches the buffer, damages and commits the
     /// `wl_surface`. Request a frame callback before calling this, so the
     /// request goes out with the same commit.
     pub fn present(&self, surface: &GpuSurface) -> Result<(), GfxError> {
         self.make_current(surface)?;
-        self.shared
-            .egl
-            .swap_buffers(self.shared.display, surface.surface)
-            .call("eglSwapBuffers")
+        self.shared.egl.swap_buffers(self.shared.display, surface.surface).call("eglSwapBuffers")
+    }
+
+    /// Like [`Gpu::present`], but tells the compositor only `damage` changed
+    /// (buffer pixels, origin top-left), so it recomposites less. Falls back
+    /// to full damage without `EGL_KHR/EXT_swap_buffers_with_damage`, or when
+    /// `damage` is empty.
+    pub fn present_with_damage(&self, surface: &GpuSurface, damage: &[Rect]) -> Result<(), GfxError> {
+        let Some(swap) = self.shared.swap_with_damage.filter(|_| !damage.is_empty()) else {
+            return self.present(surface);
+        };
+        self.make_current(surface)?;
+        let height = i64::from(surface.size.height);
+        // EGL rects are x, y, w, h with the origin at the bottom-left.
+        let clamp = |v: i64| v.clamp(0, i64::from(i32::MAX)) as egl::Int;
+        let rects: Vec<egl::Int> = damage
+            .iter()
+            .flat_map(|r| {
+                let y = height - i64::from(r.y) - i64::from(r.height);
+                [clamp(r.x.into()), clamp(y), clamp(r.width.into()), clamp(r.height.into())]
+            })
+            .collect();
+        let s = &self.shared;
+        // SAFETY: display and surface are live; `rects` holds 4 ints per rect.
+        let ok = unsafe {
+            swap(s.display.as_ptr(), surface.surface.as_ptr(), rects.as_ptr(), (rects.len() / 4) as egl::Int)
+        };
+        if ok == egl::TRUE {
+            Ok(())
+        } else {
+            let source = s.egl.get_error().unwrap_or(egl::Error::BadSurface);
+            Err(GfxError::Egl { call: "eglSwapBuffersWithDamage", source })
+        }
     }
 }
 

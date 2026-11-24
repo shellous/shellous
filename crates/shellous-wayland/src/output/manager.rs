@@ -5,7 +5,7 @@ use wayland_client::protocol::wl_output::{self, WlOutput};
 use wayland_client::protocol::wl_registry::WlRegistry;
 
 use crate::event::WaylandEvent;
-use crate::output::output::OutputUpdate;
+use crate::output::state::OutputUpdate;
 use crate::state::WaylandState;
 use crate::{WaylandError, output::{OutputId, OutputInfo, Output}};
 

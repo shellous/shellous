@@ -23,7 +23,7 @@ impl Surface {
             role: SurfaceRole::Unassigned,
             extensions: Extensions::default(),
             state: SurfaceState::default(),
-            size: Size::new(0, 0),
+            size: Size::ZERO,
             preferred_scale: 1.0,
             frame_pending: false,
         }
