@@ -17,6 +17,7 @@
 //!
 //! Single-threaded: each thread has its own graph, and handles are `!Send`.
 
+mod binding;
 mod effect;
 mod memo;
 mod observer;
@@ -25,6 +26,7 @@ mod prop;
 mod runtime;
 mod signal;
 
+pub use binding::{Binding, GraphStats, graph_stats};
 pub use effect::{Effect, effect};
 pub use memo::{Memo, memo};
 pub use observer::Observer;

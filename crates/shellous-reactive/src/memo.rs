@@ -86,6 +86,13 @@ impl<T: 'static> Memo<T> {
         self.with_untracked(T::clone)
     }
 
+    /// Calls `f` with the value now and after every change, untracked. See
+    /// [`Signal::subscribe`](crate::Signal::subscribe).
+    pub fn subscribe(&self, mut f: impl FnMut(&T) + 'static) -> crate::Binding {
+        let source = *self;
+        crate::binding::subscribe(self.id, move || source.with_untracked(&mut f))
+    }
+
     pub fn is_alive(&self) -> bool {
         runtime::exists(self.id)
     }

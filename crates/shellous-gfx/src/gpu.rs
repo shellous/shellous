@@ -101,6 +101,8 @@ pub struct Gpu {
     gl: gl::Gles2,
     /// Created on first use, when a context is current.
     quads: RefCell<Option<QuadRenderer>>,
+    /// Scratch for `present_with_damage`, reused across frames.
+    damage_ints: RefCell<Vec<egl::Int>>,
 }
 
 impl Gpu {
@@ -205,7 +207,7 @@ impl Gpu {
             swap_with_damage,
             buffer_age,
         });
-        let gpu = Self { shared, gl, quads: RefCell::new(None) };
+        let gpu = Self { shared, gl, quads: RefCell::new(None), damage_ints: RefCell::default() };
         gpu.log_renderer();
         Ok(gpu)
     }
@@ -345,13 +347,13 @@ impl Gpu {
         let height = i64::from(surface.size.height);
         // EGL rects are x, y, w, h with the origin at the bottom-left.
         let clamp = |v: i64| v.clamp(0, i64::from(i32::MAX)) as egl::Int;
-        let rects: Vec<egl::Int> = damage
-            .iter()
-            .flat_map(|r| {
-                let y = height - i64::from(r.y) - i64::from(r.height);
-                [clamp(r.x.into()), clamp(y), clamp(r.width.into()), clamp(r.height.into())]
-            })
-            .collect();
+        // Reused across frames: presenting allocates nothing.
+        let mut rects = self.damage_ints.borrow_mut();
+        rects.clear();
+        rects.extend(damage.iter().flat_map(|r| {
+            let y = height - i64::from(r.y) - i64::from(r.height);
+            [clamp(r.x.into()), clamp(y), clamp(r.width.into()), clamp(r.height.into())]
+        }));
         let s = &self.shared;
         // SAFETY: display and surface are live; `rects` holds 4 ints per rect.
         let ok = unsafe {

@@ -58,12 +58,24 @@ pub(crate) enum Direction {
     Stack,
 }
 
+/// Space inside a box's edges, logical pixels. Setters also take a number
+/// (all sides), `(x, y)` or `(left, top, right, bottom)`.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub(crate) struct Insets {
-    pub(crate) left: f32,
-    pub(crate) right: f32,
-    pub(crate) top: f32,
-    pub(crate) bottom: f32,
+pub struct Insets {
+    pub left: f32,
+    pub right: f32,
+    pub top: f32,
+    pub bottom: f32,
+}
+
+impl Insets {
+    pub const fn all(v: f32) -> Self {
+        Self { left: v, right: v, top: v, bottom: v }
+    }
+
+    pub const fn symmetric(x: f32, y: f32) -> Self {
+        Self { left: x, right: x, top: y, bottom: y }
+    }
 }
 
 /// Layout props of one node.

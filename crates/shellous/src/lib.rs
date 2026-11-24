@@ -1,29 +1,39 @@
 //! Build Wayland shells (bars, panels, launchers, overlays) in Rust.
 //!
 //! Start with [`App`]: it owns the event loop, the compositor connection and
-//! the GPU, keeps a GPU buffer per surface sized to the compositor's
-//! configure and scale, and redraws a surface only when something it drew
-//! from changed. An idle shell never wakes up.
+//! the GPU. Describe surfaces with views ([`row`], [`text`], ...); a view is
+//! built once, and afterwards each change updates exactly the props bound
+//! to it and redraws only the pixels that changed. An idle shell never
+//! wakes up.
 //!
 //! ```no_run
-//! use shellous::{App, Layer, LayerAnchor, LayerConfig, Rgba, Size, WaylandEvent};
+//! use shellous::{Align, Animate, App, Layer, LayerAnchor, LayerConfig, Rgba, Size, container, row, signal, text};
 //!
 //! App::new(())?
-//!     .on_event(|shell, _, event| {
-//!         if let WaylandEvent::OutputAdded { id, .. } = event {
-//!             shell.create_surface(
-//!                 LayerConfig::builder("bar")
-//!                     .layer(Layer::Top)
-//!                     .anchor(LayerAnchor::HORIZONTAL | LayerAnchor::TOP)
-//!                     .size(Size::new(0, 32))
-//!                     .exclusive_zone(32)
-//!                     .output(Some(id))
-//!                     .build()?,
-//!             )?;
-//!         }
-//!         Ok(())
-//!     })
-//!     .on_draw(|frame, _| Ok(frame.clear(Rgba::hex(0x1e1e2eff))?))
+//!     .per_output(
+//!         |_| {
+//!             LayerConfig::builder("bar")
+//!                 .layer(Layer::Top)
+//!                 .anchor(LayerAnchor::HORIZONTAL | LayerAnchor::TOP)
+//!                 .size(Size::new(0, 32))
+//!                 .exclusive_zone(32)
+//!         },
+//!         |_output| {
+//!             let hovered = signal(false);
+//!             row()
+//!                 .padding((8, 4))
+//!                 .align(Align::Center)
+//!                 .background(Rgba::hex(0x1e1e2eff))
+//!                 .child(text("hello"))
+//!                 .child(
+//!                     container()
+//!                         .size(20, 20)
+//!                         .radius((move || if hovered.get() { 10 } else { 4 }).spring())
+//!                         .background(Rgba::hex(0x89b4faff))
+//!                         .on_hover(move |h| hovered.set(h)),
+//!                 )
+//!         },
+//!     )
 //!     .run()?;
 //! # Ok::<(), shellous::Error>(())
 //! ```
@@ -43,14 +53,15 @@ pub use shellous_ui as ui;
 pub use shellous_wayland as wayland;
 
 pub use shellous_reactive::{
-    Effect, IntoProp, Memo, Observer, Owner, Prop, ReadSignal, Signal, batch, create_root, effect, memo,
-    on_cleanup, signal, untrack,
+    Binding, Effect, Memo, Observer, Owner, ReadSignal, Signal, batch, create_root, effect, memo, on_cleanup, signal,
+    untrack,
 };
 pub use shellous_ui::{
-    Align, Damage, Element, Font, FontError, Justify, Length, Ui, View, column, fill, pct, rect, row, set_default_font,
-    spacer, stack, text,
+    Align, Animate, Animated, Damage, Dynamic, Easing, Element, Font, FontError, Insets, IntoBind, Justify, Length,
+    Spring, Transition, Ui, View, animated, column, container, each, either, fill, motion, pct, rect, row,
+    set_default_font, show, spacer, stack, text,
 };
 pub use shellous_wayland::{
-    KeyboardInteractivity, Layer, LayerAnchor, LayerConfig, Margin, OutputId, OutputInfo, Rect, Rgba, ScrollAxis,
-    SeatId, Size, SurfaceId, ToplevelConfig, WaylandEvent,
+    KeyboardInteractivity, Layer, LayerAnchor, LayerConfig, LayerConfigBuilder, Margin, OutputId, OutputInfo, Rect,
+    Rgba, ScrollAxis, SeatId, Size, SurfaceId, ToplevelConfig, WaylandEvent,
 };

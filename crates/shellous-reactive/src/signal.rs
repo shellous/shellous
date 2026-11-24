@@ -4,6 +4,7 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::rc::Rc;
 
+use crate::Binding;
 use crate::runtime::{self, Kind, NodeId};
 
 /// A reactive value. `Copy`, so closures can capture it by value.
@@ -96,6 +97,16 @@ impl<T: 'static> Signal<T> {
     }
 
     /// A handle that can only read.
+    /// Calls `f` with the value now and after every change, untracked.
+    ///
+    /// Cheaper than an [`effect`](crate::effect) that reads this signal:
+    /// the dependency is fixed, so a change is one call with no dependency
+    /// bookkeeping. Owned by the current owner.
+    pub fn subscribe(&self, mut f: impl FnMut(&T) + 'static) -> Binding {
+        let source = *self;
+        crate::binding::subscribe(self.id, move || source.with_untracked(&mut f))
+    }
+
     pub fn read_only(&self) -> ReadSignal<T> {
         ReadSignal { inner: *self }
     }
@@ -131,6 +142,11 @@ pub struct ReadSignal<T: 'static> {
 }
 
 impl<T: 'static> ReadSignal<T> {
+    /// See [`Signal::subscribe`].
+    pub fn subscribe(&self, f: impl FnMut(&T) + 'static) -> Binding {
+        self.inner.subscribe(f)
+    }
+
     /// Borrows the value. Tracked.
     pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
         self.inner.with(f)

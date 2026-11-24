@@ -69,8 +69,10 @@ pub(crate) fn content_size(style: &LayoutStyle, children: &[Child]) -> (f32, f32
     (w + p.left + p.right, h + p.top + p.bottom)
 }
 
-/// Frames for `children` inside a container occupying `frame`.
-pub(crate) fn place_children(style: &LayoutStyle, frame: Bounds, children: &[Child]) -> Vec<Bounds> {
+/// Frames for `children` inside a container occupying `frame`, appended to
+/// `out` in child order. Appending into a reused buffer keeps layout
+/// allocation-free.
+pub(crate) fn place_children_into(style: &LayoutStyle, frame: Bounds, children: &[Child], out: &mut Vec<Bounds>) {
     let p = style.padding;
     let content = Bounds::new(
         frame.x + p.left,
@@ -79,9 +81,9 @@ pub(crate) fn place_children(style: &LayoutStyle, frame: Bounds, children: &[Chi
         (frame.h - p.top - p.bottom).max(0.0),
     );
     match style.direction {
-        Direction::Stack => children.iter().map(|c| place_stacked(style.align, content, c)).collect(),
-        Direction::Row => place_line(style, content, children, true),
-        Direction::Column => place_line(style, content, children, false),
+        Direction::Stack => out.extend(children.iter().map(|c| place_stacked(style.align, content, c))),
+        Direction::Row => place_line(style, content, children, true, out),
+        Direction::Column => place_line(style, content, children, false, out),
     }
 }
 
@@ -111,10 +113,10 @@ fn place_stacked(align: Align, content: Bounds, c: &Child) -> Bounds {
     Bounds::new(content.x + align_offset(align, content.w - w), content.y + align_offset(align, content.h - h), w, h)
 }
 
-fn place_line(style: &LayoutStyle, content: Bounds, children: &[Child], horizontal: bool) -> Vec<Bounds> {
+fn place_line(style: &LayoutStyle, content: Bounds, children: &[Child], horizontal: bool, out: &mut Vec<Bounds>) {
     let n = children.len();
     if n == 0 {
-        return Vec::new();
+        return;
     }
     let (main_avail, cross_avail) = if horizontal { (content.w, content.h) } else { (content.h, content.w) };
     let main_len = |c: &Child| {
@@ -159,7 +161,7 @@ fn place_line(style: &LayoutStyle, content: Bounds, children: &[Child], horizont
 
     let (main_origin, cross_origin) = if horizontal { (content.x, content.y) } else { (content.y, content.x) };
     let mut cursor = main_origin + start;
-    children
+    out.extend(children
         .iter()
         .map(|c| {
             let main = main_size(c);
@@ -174,13 +176,19 @@ fn place_line(style: &LayoutStyle, content: Bounds, children: &[Child], horizont
             cursor += main + style.gap + between;
             bounds
         })
-        .collect()
+    );
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::style::Insets;
+
+    fn place_children(style: &LayoutStyle, frame: Bounds, children: &[Child]) -> Vec<Bounds> {
+        let mut out = Vec::new();
+        place_children_into(style, frame, children, &mut out);
+        out
+    }
 
     fn fit(w: f32, h: f32) -> Child {
         Child { width: Length::Fit, height: Length::Fit, grow: 0.0, measured: (w, h) }

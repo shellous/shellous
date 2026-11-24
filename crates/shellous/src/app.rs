@@ -1,35 +1,59 @@
 //! The shell runner: event loop + Wayland + GPU + reactive redraws.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use calloop::{EventLoop, EventSource, LoopSignal, RegistrationToken};
 use shellous_gfx::{GfxError, Gpu, GpuOptions, GpuSurface, gl};
-use shellous_reactive::{Observer, batch};
-use shellous_wayland::{Rgba, Size, SurfaceConfig, SurfaceId, Wayland, WaylandEvent};
+use shellous_reactive::{Observer, ReadSignal, Signal, batch, signal};
 use shellous_ui::{Damage, Ui, View};
+use shellous_wayland::{
+    LayerConfigBuilder, OutputId, OutputInfo, Rect, Rgba, Size, SurfaceConfig, SurfaceId, Wayland, WaylandEvent,
+};
 use slotmap::SecondaryMap;
 
 use crate::error::{BoxError, Error};
 
 type EventFn<D> = Box<dyn FnMut(&mut Shell, &mut D, WaylandEvent) -> Result<(), BoxError>>;
 type DrawFn<D> = Box<dyn FnMut(&mut Frame<'_>, &mut D) -> Result<(), BoxError>>;
+type MountFn = Box<dyn Fn(&mut Shell, SurfaceId, ReadSignal<OutputInfo>) -> Result<(), Error>>;
 
-/// Surfaces whose observer saw a change. Filled by observer callbacks
-/// (inside reactive flushes), drained before rendering.
+/// Surfaces that need drawing. Filled by view invalidations and observer
+/// callbacks (inside reactive flushes), drained before rendering.
 type RedrawQueue = Rc<RefCell<Vec<SurfaceId>>>;
+
+/// What the last frame of a mounted view changed.
+#[derive(Clone, Copy, PartialEq)]
+enum Changed {
+    Nothing,
+    /// The rects are in `Slot::damage`.
+    Regions,
+    Everything,
+}
 
 /// Render state of one surface.
 struct Slot {
     /// Created on the first configure, when the size is known.
     gpu: Option<GpuSurface>,
-    /// Tracks what the last draw read; a change queues a redraw.
+    /// Tracks what `on_draw` read; a change queues a redraw.
     observer: Observer,
     dirty: bool,
     /// The last draw asked for another frame.
     animating: bool,
     /// Mounted view, drawn before `on_draw`.
     ui: Option<Ui>,
+    /// Damage of the last frame, reused so presenting does not allocate.
+    damage: Vec<Rect>,
+    /// Opaque region last sent: whether the view was opaque, at what size.
+    opaque: Option<(bool, Size)>,
+}
+
+/// Surfaces created by [`App::per_output`].
+struct PerOutput {
+    config: Box<dyn Fn(&OutputInfo) -> LayerConfigBuilder>,
+    mount: MountFn,
+    surfaces: HashMap<OutputId, (SurfaceId, Signal<OutputInfo>)>,
 }
 
 /// Everything a callback can act on: surfaces, the Wayland connection, the loop.
@@ -51,21 +75,34 @@ impl Shell {
         let id = self.wayland.create_surface(config)?;
         let redraws = Rc::clone(&self.redraws);
         let observer = Observer::new(move || redraws.borrow_mut().push(id));
-        self.slots.insert(id, Slot { gpu: None, observer, dirty: false, animating: false, ui: None });
+        self.slots.insert(id, Slot {
+            gpu: None,
+            observer,
+            dirty: false,
+            animating: false,
+            ui: None,
+            damage: Vec::new(),
+            opaque: None,
+        });
         Ok(id)
     }
 
     /// Shows `view` on surface `id`, replacing any view mounted before.
     ///
-    /// The view is built once. After that, a change to a signal one of its
-    /// props reads updates that prop and redraws the surface: no rebuild.
-    /// Pointer hover and clicks are routed to it. The surface is cleared to
-    /// transparent before the view draws, then [`App::on_draw`] (if set)
-    /// draws on top.
+    /// The view is built once. After that, a change to a value one of its
+    /// props is bound to updates that prop and redraws the surface: no
+    /// rebuild. Pointer hover and clicks are routed to it, and the surface's
+    /// opaque region follows the view's root background. The surface is
+    /// cleared to transparent before the view draws, then [`App::on_draw`]
+    /// (if set) draws on top.
     pub fn mount(&mut self, id: SurfaceId, view: impl View) -> Result<(), Error> {
         let slot = self.slots.get_mut(id).ok_or(Error::SurfaceNotFound(id))?;
-        // The old view's effects are disposed when it drops.
-        slot.ui = Some(Ui::new(view));
+        // The old view's scope is disposed when it drops.
+        let mut ui = Ui::new(view);
+        let redraws = Rc::clone(&self.redraws);
+        ui.on_invalidate(move || redraws.borrow_mut().push(id));
+        slot.ui = Some(ui);
+        slot.opaque = None;
         slot.dirty = true;
         Ok(())
     }
@@ -236,9 +273,42 @@ struct State<D> {
     data: D,
     on_event: Option<EventFn<D>>,
     on_draw: Option<DrawFn<D>>,
+    per_output: Option<PerOutput>,
 }
 
 impl<D> State<D> {
+    /// Keeps one surface per output for [`App::per_output`].
+    fn handle_per_output(&mut self, event: &WaylandEvent) -> Result<(), Error> {
+        let Self { shell, per_output: Some(po), .. } = self else { return Ok(()) };
+        let closed = match event {
+            WaylandEvent::OutputAdded { id, info } => {
+                let config = (po.config)(info).output(Some(*id)).build()?;
+                let surface = shell.create_surface(config)?;
+                // Not owned by any scope: disposed when the output goes.
+                let info_signal = signal(info.clone());
+                (po.mount)(shell, surface, info_signal.read_only())?;
+                po.surfaces.insert(*id, (surface, info_signal));
+                None
+            }
+            WaylandEvent::OutputChanged { id, info } => {
+                if let Some((_, info_signal)) = po.surfaces.get(id) {
+                    info_signal.set_if_changed(info.clone());
+                }
+                None
+            }
+            WaylandEvent::OutputRemoved { id } => Some(*id),
+            WaylandEvent::SurfaceCloseRequested { id } => {
+                po.surfaces.iter().find(|(_, (surface, _))| surface == id).map(|(output, _)| *output)
+            }
+            _ => None,
+        };
+        if let Some((surface, info_signal)) = closed.and_then(|output| po.surfaces.remove(&output)) {
+            shell.destroy_surface(surface)?;
+            info_signal.dispose();
+        }
+        Ok(())
+    }
+
     fn handle_wayland(&mut self) -> Result<(), shellous_wayland::WaylandError> {
         self.shell.wayland.read_and_dispatch()?;
         // Effects triggered by the handlers run once, after all events.
@@ -246,6 +316,9 @@ impl<D> State<D> {
             while let Some(event) = self.shell.wayland.next_event() {
                 if let Err(e) = self.shell.preprocess(&event) {
                     tracing::error!(error = %e, "handling surface event failed");
+                }
+                if let Err(e) = self.handle_per_output(&event) {
+                    tracing::error!(error = %e, "managing per-output surfaces failed");
                 }
                 if let Some(on_event) = &mut self.on_event
                     && let Err(e) = on_event(&mut self.shell, &mut self.data, event)
@@ -286,50 +359,87 @@ impl<D> State<D> {
             let result = (|| -> Result<(), BoxError> {
                 gpu.make_current(gpu_surface)?;
                 let (size, scale) = (frame.size, frame.scale);
-                let (ui, on_draw, data) = (&mut slot.ui, &mut self.on_draw, &mut self.data);
+                let Slot { ui, damage, observer, opaque, .. } = slot;
+                // `on_draw` paints over the whole buffer, so with it the view
+                // must be drawn in full every time.
+                let custom = self.on_draw.is_some();
+                // While animating, every frame is drawn, even one where nothing
+                // moved by a whole pixel: it is presented below so the
+                // compositor keeps sending frame callbacks.
+                let animating = ui.as_ref().is_some_and(Ui::is_animating);
 
-                // Everything read here is tracked: a change redraws the surface.
-                let damage = slot.observer.track(|| -> Result<Damage, BoxError> {
-                    // `on_draw` paints over the whole buffer, so with it the
-                    // view must be drawn in full every time.
-                    let custom = on_draw.is_some();
-                    let mut damage = match ui {
-                        Some(ui) => ui.paint(size, scale, |quads, damage, atlas| -> Result<Damage, GfxError> {
-                            if custom || *damage != Damage::None {
-                                gpu.clear(gpu_surface, Rgba::TRANSPARENT)?;
-                                gpu.draw_quads(gpu_surface, quads, atlas)?;
-                            } else if atlas.is_some() {
-                                // Nothing to draw here, but the shared atlas
-                                // texture still needs the new glyphs.
-                                gpu.draw_quads(gpu_surface, &[], atlas)?;
-                            }
-                            Ok(damage.clone())
-                        })?,
-                        None => {
-                            // Nothing mounted: map the surface with a clear buffer.
+                // The view keeps itself up to date through its own bindings:
+                // painting it is not tracked.
+                let mut changed = match ui {
+                    Some(ui) => ui.paint(size, scale, |quads, view_damage, atlas| -> Result<Changed, GfxError> {
+                        if custom || animating || view_damage != Damage::None {
                             gpu.clear(gpu_surface, Rgba::TRANSPARENT)?;
-                            Damage::Full
+                            gpu.draw_quads(gpu_surface, quads, atlas)?;
+                        } else if atlas.is_some() {
+                            // Nothing to draw here, but the shared atlas
+                            // texture still needs the new glyphs.
+                            gpu.draw_quads(gpu_surface, &[], atlas)?;
                         }
-                    };
-                    if let Some(on_draw) = on_draw {
-                        on_draw(&mut frame, data)?;
-                        damage = Damage::Full;
+                        Ok(match view_damage {
+                            Damage::None => Changed::Nothing,
+                            Damage::Full => Changed::Everything,
+                            Damage::Partial(rects) => {
+                                damage.clear();
+                                damage.extend_from_slice(rects);
+                                Changed::Regions
+                            }
+                        })
+                    })?,
+                    None => {
+                        // Nothing mounted: map the surface with a clear buffer.
+                        gpu.clear(gpu_surface, Rgba::TRANSPARENT)?;
+                        Changed::Everything
                     }
-                    Ok(damage)
-                })?;
+                };
 
-                slot.animating = frame.animate;
+                if let Some(on_draw) = &mut self.on_draw {
+                    // What `on_draw` reads is tracked: a change redraws.
+                    observer.track(|| on_draw(&mut frame, &mut self.data))?;
+                    changed = Changed::Everything;
+                }
+
+                // The compositor may skip what is behind an opaque view.
+                if let Some(ui) = ui {
+                    let state = (ui.is_opaque() && !custom, size);
+                    if *opaque != Some(state) {
+                        let full = [Rect::from_size(size)];
+                        wayland.set_opaque_region(id, state.0.then_some(&full[..]))?;
+                        *opaque = Some(state);
+                    }
+                }
+
+                // Running animations in the view, or `Frame::animate` from
+                // `on_draw`, keep frames coming; nothing else does.
+                let view_animating = ui.as_ref().is_some_and(Ui::is_animating);
+                slot.animating = frame.animate || view_animating;
                 // Only animations need the next frame. A static surface asks
                 // for nothing, so the compositor never wakes us.
                 if slot.animating {
                     wayland.request_frame(id)?;
                 }
                 // Presenting commits, sending the frame request too.
-                match &damage {
-                    // A prop was set to its current value: nothing to show.
-                    Damage::None if !slot.animating => {}
-                    Damage::Partial(rects) => gpu.present_with_damage(gpu_surface, rects)?,
-                    Damage::None | Damage::Full => gpu.present(gpu_surface)?,
+                match changed {
+                    Changed::Regions => gpu.present_with_damage(gpu_surface, &slot.damage)?,
+                    Changed::Everything => gpu.present(gpu_surface)?,
+                    // A frame an animation moved by less than a pixel. A bare
+                    // commit would not make the compositor repaint, so the frame
+                    // callback the animation waits for would never come.
+                    // Present the (drawn) buffer with a 1px damage instead.
+                    Changed::Nothing if slot.animating => {
+                        gpu.present_with_damage(gpu_surface, &[Rect::new(0, 0, 1, 1)])?;
+                    }
+                    Changed::Nothing => {}
+                }
+
+                // Layout may have moved nodes under a still pointer. Outside
+                // any tracking: hover handlers write signals.
+                if let Some(ui) = &mut slot.ui {
+                    batch(|| ui.refresh_hover());
                 }
                 Ok(())
             })();
@@ -378,7 +488,7 @@ impl<D: 'static> App<D> {
             redraws: Rc::default(),
             signal: event_loop.get_signal(),
         };
-        Ok(Self { event_loop, state: State { shell, data, on_event: None, on_draw: None } })
+        Ok(Self { event_loop, state: State { shell, data, on_event: None, on_draw: None, per_output: None } })
     }
 
     /// Called for every Wayland event, after the shell handled its part
@@ -388,6 +498,37 @@ impl<D: 'static> App<D> {
         f: impl FnMut(&mut Shell, &mut D, WaylandEvent) -> Result<(), BoxError> + 'static,
     ) -> Self {
         self.state.on_event = Some(Box::new(f));
+        self
+    }
+
+    /// Gives every output its own layer surface showing `view`.
+    ///
+    /// When an output appears, a surface is created from `config` (its
+    /// output is set for you) and `view` is mounted with the output's info
+    /// as a signal, which follows mode or scale changes. When the output
+    /// goes away, or the compositor closes the surface, both are destroyed.
+    ///
+    /// ```no_run
+    /// # use shellous::{App, Layer, LayerAnchor, LayerConfig, Rgba, Size, container};
+    /// App::new(())?
+    ///     .per_output(
+    ///         |_| LayerConfig::builder("bar").layer(Layer::Top).anchor(LayerAnchor::HORIZONTAL | LayerAnchor::TOP).size(Size::new(0, 32)),
+    ///         |_output| container().background(Rgba::hex(0x1e1e2eff)),
+    ///     )
+    ///     .run()?;
+    /// # Ok::<(), shellous::Error>(())
+    /// ```
+    pub fn per_output<V: View>(
+        mut self,
+        config: impl Fn(&OutputInfo) -> LayerConfigBuilder + 'static,
+        view: impl Fn(ReadSignal<OutputInfo>) -> V + 'static,
+    ) -> Self {
+        let view = Rc::new(view);
+        let mount: MountFn = Box::new(move |shell, id, info| {
+            let view = Rc::clone(&view);
+            shell.mount(id, move || view(info))
+        });
+        self.state.per_output = Some(PerOutput { config: Box::new(config), mount, surfaces: HashMap::new() });
         self
     }
 

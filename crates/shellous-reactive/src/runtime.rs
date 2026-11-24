@@ -45,6 +45,9 @@ pub(crate) enum Kind {
     /// Tracks reads made in [`track`], and calls its computation (a
     /// notification, not a rerun) when one of them changes.
     Observer,
+    /// Subscribed to exactly one source for life. Runs its callback with no
+    /// tracking, so a change costs one call and never touches edges.
+    Binding,
     Root,
 }
 
@@ -86,6 +89,8 @@ struct Runtime {
     reader: Option<NodeId>,
     /// Reused work list for marking, so writes do not allocate.
     mark_stack: Vec<(NodeId, State)>,
+    /// Memo, effect and binding runs so far, for cost checks.
+    runs: u64,
 }
 
 thread_local! {
@@ -103,7 +108,10 @@ pub(crate) fn create_node(
 ) -> NodeId {
     with_rt(|rt| {
         let owner = rt.owner;
-        let state = if compute.is_some() && kind != Kind::Observer { State::Dirty } else { State::Clean };
+        let state = match kind {
+            Kind::Memo | Kind::Effect => State::Dirty,
+            _ => State::Clean,
+        };
         let id = rt.nodes.insert(Node {
             kind,
             state,
@@ -121,6 +129,39 @@ pub(crate) fn create_node(
             owner.owned.push(id);
         }
         id
+    })
+}
+
+/// Creates a binding subscribed to `source` for life. The caller runs the
+/// callback once itself for the initial value.
+pub(crate) fn create_binding(source: NodeId, compute: Rc<dyn Computation>) -> NodeId {
+    let id = create_node(Kind::Binding, None, Some(compute));
+    with_rt(|rt| {
+        if let Some(s) = rt.nodes.get_mut(source) {
+            s.subscribers.push(id);
+        }
+        if let Some(b) = rt.nodes.get_mut(id) {
+            b.sources.push(source);
+        }
+    });
+    id
+}
+
+/// Counts of live nodes by kind, and runs so far. See [`crate::graph_stats`].
+pub(crate) fn stats() -> crate::GraphStats {
+    with_rt(|rt| {
+        let mut s = crate::GraphStats { runs: rt.runs, ..crate::GraphStats::default() };
+        for node in rt.nodes.values() {
+            match node.kind {
+                Kind::Signal => s.signals += 1,
+                Kind::Memo => s.memos += 1,
+                Kind::Effect => s.effects += 1,
+                Kind::Observer => s.observers += 1,
+                Kind::Binding => s.bindings += 1,
+                Kind::Root => s.roots += 1,
+            }
+        }
+        s
     })
 }
 
@@ -239,7 +280,7 @@ fn mark_subscribers(rt: &mut Runtime, id: NodeId, state: State, skip: Option<Nod
         let was_clean = node.state == State::Clean;
         node.state = state;
         match node.kind {
-            Kind::Effect | Kind::Observer if was_clean => pending.push_back(id),
+            Kind::Effect | Kind::Observer | Kind::Binding if was_clean => pending.push_back(id),
             Kind::Memo => mark_stack.extend(node.subscribers.iter().rev().map(|&s| (s, State::Check))),
             _ => {}
         }
@@ -336,6 +377,15 @@ fn run(id: NodeId, skip: Option<NodeId>) {
         return;
     };
 
+    // A binding's one source never changes: call it untracked, with no
+    // children to dispose and no edges to re-collect.
+    if kind == Kind::Binding {
+        with_rt(|rt| rt.runs += 1);
+        let _scope = Scope::enter(None, None);
+        compute.run();
+        return;
+    }
+
     // An observer is told, not rerun: its sources stay until the next
     // `track`. It stays `Dirty` until then, so it is told only once.
     if kind == Kind::Observer {
@@ -348,6 +398,7 @@ fn run(id: NodeId, skip: Option<NodeId>) {
         return;
     }
 
+    with_rt(|rt| rt.runs += 1);
     // Children belong to the previous run, so they go before the next one.
     dispose_children(id);
 
