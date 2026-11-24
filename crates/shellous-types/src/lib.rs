@@ -3,4 +3,4 @@ mod geometry;
 
 // pub use color::Rgba;
 // pub use geometry::{Point, Rect, Size};
-pub use geometry::Size;
+pub use geometry::{Rect, Size};

@@ -1,46 +1,77 @@
 use slotmap::SlotMap;
+use wayland_client::{QueueHandle, protocol::wl_surface::WlSurface};
 
-use crate::surface::{SurfaceId, WaylandSurface};
+use crate::surface::role::LayerRole;
+use crate::{Surface, SurfaceConfig, SurfaceId, WaylandError};
+use crate::{
+    globals::Globals,
+    output::OutputManager,
+    state::WaylandState,
+};
+use crate::surface::{
+    Extensions, SurfaceRole,
+    role::XdgRole,
+};
+
+
+pub(crate) struct Ctx<'a> {
+    pub(crate) globals: &'a Globals,
+    pub(crate) outputs: &'a OutputManager,
+    pub(crate) qh:      &'a QueueHandle<WaylandState>,
+}
 
 #[derive(Default)]
-pub struct SurfaceManager {
-    surfaces: SlotMap<SurfaceId, WaylandSurface>,
+pub(crate) struct SurfaceManager {
+    surfaces: SlotMap<SurfaceId, Surface>,
 }
 
 impl SurfaceManager {
-    pub fn new() -> Self {
-        Self { surfaces: SlotMap::with_key() }
+    pub(crate) fn create(
+        &mut self,
+        ctx: &Ctx,
+        config: SurfaceConfig
+    ) -> Result<SurfaceId, WaylandError> {
+        // The id is the wl_surface's user data, so input events can map back to it.
+        let id = self.surfaces.insert_with_key(|id| {
+            Surface::new(ctx.globals.compositor.create_surface(ctx.qh, id))
+        });
+        let wl_surface = self.surfaces[id].wl_surface().clone();
+
+        self.surfaces[id].set_extensions(Extensions::attach(ctx, &wl_surface, id));
+
+        match self.assign_role(ctx, id, &wl_surface, config) {
+            Ok(role) => { self.surfaces[id].assign_role(role); Ok(id) }
+            Err(e) => {
+                if let Some(s) = self.surfaces.remove(id) { s.destroy(); }
+                Err(e)
+            }
+        }
     }
 
-    pub fn insert(&mut self, surface: WaylandSurface) -> SurfaceId {
-        self.surfaces.insert(surface)
+    fn assign_role(
+        &self,
+        ctx: &Ctx,
+        id: SurfaceId,
+        wl: &WlSurface,
+        config: SurfaceConfig
+    ) -> Result<SurfaceRole, WaylandError> {
+        match config {
+            SurfaceConfig::Layer(c)    => LayerRole::create(ctx, wl, id, c),
+            SurfaceConfig::Toplevel(c) => XdgRole::toplevel(ctx, wl, id, c),
+            // SurfaceConfig::Popup(c)      => XdgRole::popup(ctx, &self.surfaces, wl, id, c),
+            // SurfaceConfig::Subsurface(c) => SubsurfaceRole::create(ctx, &self.surfaces, wl, id, c),
+        }
     }
 
-    pub fn get(&self, id: SurfaceId) -> Option<&WaylandSurface> {
+    pub(crate) fn get(&self, id: SurfaceId) -> Option<&Surface> {
         self.surfaces.get(id)
     }
 
-    pub fn get_mut(&mut self, id: SurfaceId) -> Option<&mut WaylandSurface> {
+    pub(crate) fn get_mut(&mut self, id: SurfaceId) -> Option<&mut Surface> {
         self.surfaces.get_mut(id)
     }
 
-    pub fn configure_layer(&mut self, id: SurfaceId, serial: u32, width: u32, height: u32) -> bool {
-        match self.surfaces.get_mut(id) {
-            Some(surface) => {
-                surface.configure_layer(serial, width, height);
-                true
-            }
-            None => false,
-        }
-    }
-
-    pub fn close(&mut self, id: SurfaceId) -> bool {
-        match self.surfaces.get_mut(id) {
-            Some(surface) => {
-                surface.mark_closed();
-                true
-            }
-            None => false,
-        }
+    pub(crate) fn remove(&mut self, id: SurfaceId) -> Option<Surface> {
+        self.surfaces.remove(id)
     }
 }
