@@ -17,14 +17,14 @@ calloop = "0.14.5"
 
 # wayland
 wayland-client        = "0.31.15"
-# wayland-backend       = { version = "0.3", features = ["client_system"] }
+wayland-backend       = { version = "0.3.17", features = ["client_system"] }
 wayland-egl           = "0.32.11"
 wayland-protocols     = { version = "0.32.13", features = ["client", "staging", "unstable"] }
 wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
 
 # graphics
 khronos-egl       = { version = "6.0.0", features = ["dynamic"] }
-raw-window-handle = "0.6.2"
+raw-window-handle = { version = "0.6.2", features = ["std"] }
 
 # utilities
 slotmap            = "1.1.1"

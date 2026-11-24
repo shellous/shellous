@@ -89,6 +89,10 @@ impl Wayland {
         Ok(self.event_queue.dispatch_pending(&mut self.state)?)
     }
 
+    pub(crate) fn connection(&self) -> &Connection {
+        &self.connection
+    }
+
     pub fn flush(&self) -> Result<(), WaylandError> {
         Ok(self.connection.flush()?)
     }

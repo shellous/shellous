@@ -276,6 +276,10 @@ dependencies = [
  "gl_generator",
  "khronos-egl",
  "raw-window-handle",
+ "shellous-types",
+ "thiserror",
+ "tracing",
+ "wayland-egl",
 ]
 
 [[package]]
@@ -292,8 +296,8 @@ dependencies = [
  "slotmap",
  "thiserror",
  "tracing",
+ "wayland-backend",
  "wayland-client",
- "wayland-egl",
  "wayland-protocols",
  "wayland-protocols-wlr",
 ]

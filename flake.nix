@@ -13,12 +13,16 @@
       ];
       buildInputs = with pkgs; [
         wayland
+        libglvnd
       ];
       packages = with pkgs; [
         rustc
         cargo
         clippy
       ];
+      # libEGL.so.1 (glvnd) is dlopen'ed at runtime, so it must be on the library path.
+      # glvnd then loads the vendor driver (mesa/nvidia) from /run/opengl-driver.
+      LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (with pkgs; [wayland libglvnd]);
     };
   };
 }
