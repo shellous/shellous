@@ -4,6 +4,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use shellous_reactive::{batch, effect, graph_stats, memo, signal};
+use shellous_gfx::Quad;
 use shellous_types::{Rect, Rgba, Size};
 
 use crate::*;
@@ -248,8 +249,83 @@ fn grow_follows_parent_main_axis() {
 fn opaque_root_is_detected() {
     assert!(Ui::new(row().background(RED)).is_opaque());
     assert!(!Ui::new(row().background(RED).radius(4)).is_opaque());
+    assert!(!Ui::new(row().background(RED).radius(Corners::bottom(4.0))).is_opaque(), "one round corner");
     assert!(!Ui::new(row().background(Rgba::new(1.0, 0.0, 0.0, 0.5))).is_opaque());
     assert!(!Ui::new(row()).is_opaque());
+}
+
+#[test]
+fn corner_radii_reach_the_quad_scaled() {
+    let mut ui = Ui::new(row().background(RED).radius((1, 2, 3, 4)));
+    let data = ui.paint(BAR, 2.0, |q, _, _| q[0].data);
+    assert_eq!(data, [2.0, 4.0, 6.0, 8.0], "top-left, top-right, bottom-right, bottom-left, buffer pixels");
+
+    let mut ui = Ui::new(row().background(RED).radius(Corners::top(5.0)));
+    assert_eq!(ui.paint(BAR, 1.0, |q, _, _| q[0].data), [5.0, 5.0, 0.0, 0.0]);
+}
+
+#[test]
+fn fillet_paints_one_corner_piece() {
+    let mut ui = Ui::new(
+        stack()
+            .align(Align::Start)
+            .child(fillet(Corner::TopRight).size(10, 10).background(RED).align_self((Align::End, Align::Start))),
+    );
+    let q = ui.paint(BAR, 1.5, |q, _, _| q[0]);
+    assert_eq!(q.kind, Quad::FILLET);
+    assert_eq!(q.data[0], 1.0, "top-right");
+    assert_eq!(q.rect, [285.0, 0.0, 15.0, 15.0], "placed by align_self, snapped to buffer pixels");
+    assert!(!Ui::new(fillet(Corner::TopLeft).background(RED)).is_opaque());
+}
+
+#[test]
+fn input_region_covers_painted_and_interactive_nodes() {
+    let wide = signal(false);
+    let mut ui = Ui::new(
+        stack()
+            .align(Align::Start)
+            // Painted, with a painted child inside it: one rect.
+            .child(
+                row()
+                    .size(move || if wide.get() { 60 } else { 40 }, 20)
+                    .background(RED)
+                    .child(container().size(10, 10).background(BLUE)),
+            )
+            // Transparent but clickable.
+            .child(container().size(10, 10).align_self((Align::End, Align::Start)).on_click(|| {}))
+            // Transparent, no handlers: not part of the region.
+            .child(container().size(30, 30).align_self((Align::Center, Align::End))),
+    );
+    ui.paint(BAR, 1.0, |_, _, _| ());
+    let region = ui.input_region_changed().map(<[Rect]>::to_vec);
+    assert_eq!(region, Some(vec![Rect::new(0, 0, 40, 20), Rect::new(190, 0, 10, 10)]));
+    assert_eq!(ui.input_region_changed(), None, "unchanged");
+
+    wide.set(true);
+    ui.paint(BAR, 1.0, |_, _, _| ());
+    assert_eq!(ui.input_region_changed().map(|r| r[0]), Some(Rect::new(0, 0, 60, 20)), "follows layout");
+
+    // A view that paints nothing is click-through, said once.
+    let mut empty = Ui::new(stack());
+    empty.paint(BAR, 1.0, |_, _, _| ());
+    assert_eq!(empty.input_region_changed(), Some(&[][..]));
+    assert_eq!(empty.input_region_changed(), None);
+}
+
+#[test]
+fn corner_radii_animate_together() {
+    let round = signal(false);
+    let mut ui = Ui::new(
+        row().background(RED).radius((move || if round.get() { Corners::top(10.0) } else { Corners::ZERO }).animate(LINEAR_100)),
+    );
+    let t0 = Instant::now();
+    assert_eq!(first(&mut ui, t0, 0).data, [0.0; 4]);
+    round.set(true);
+    first(&mut ui, t0, 0); // starts the animation
+    let mid = first(&mut ui, t0, 50).data;
+    assert!((mid[0] - 5.0).abs() < 0.5 && mid[0] == mid[1], "top corners halfway: {mid:?}");
+    assert_eq!((mid[2], mid[3]), (0.0, 0.0), "bottom corners stay square");
+    assert_eq!(first(&mut ui, t0, 150).data, [10.0, 10.0, 0.0, 0.0]);
 }
 
 // --- Input ------------------------------------------------------------------
@@ -710,7 +786,7 @@ fn text_measures_and_emits_glyph_quads() {
         assert!(upload.is_some(), "new glyphs are uploaded");
         (q.iter().map(|q| q.rect).collect::<Vec<_>>(), q.iter().map(|q| q.kind).collect::<Vec<_>>())
     });
-    assert_eq!(kinds, vec![1.0, 1.0], "two glyph quads");
+    assert_eq!(kinds, vec![Quad::GLYPH; 2], "two glyph quads");
     assert!(rects.iter().all(|r| r[0].fract() == 0.0 && r[1].fract() == 0.0), "on whole pixels");
 }
 
@@ -740,5 +816,5 @@ fn default_font_is_used_when_none_set() {
     let Some(font) = test_font() else { return };
     set_default_font(font);
     let mut ui = Ui::new(row().child(text("x")));
-    assert_eq!(ui.paint(BAR, 1.5, |q, _, _| q.iter().filter(|q| q.kind == 1.0).count()), 1);
+    assert_eq!(ui.paint(BAR, 1.5, |q, _, _| q.iter().filter(|q| q.kind == Quad::GLYPH).count()), 1);
 }

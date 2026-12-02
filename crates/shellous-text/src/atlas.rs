@@ -6,6 +6,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use shellous_types::Rect;
+use swash::scale::{Render, ScaleContext, Source};
+use swash::zeno::Format;
 
 use crate::font::Font;
 
@@ -27,6 +29,9 @@ struct Key {
 pub struct AtlasEntry {
     /// Normalized `u0, v0, u1, v1`.
     pub uv: [f32; 4],
+    /// Bitmap offset from the pen position: right, and up from the baseline.
+    pub left: i32,
+    pub top: i32,
     /// Bitmap size, pixels.
     pub width: u32,
     pub height: u32,
@@ -55,6 +60,8 @@ pub struct GlyphAtlas {
     dirty: Option<Rect>,
     generation: u64,
     rasterized: u64,
+    /// swash scaler state, reused across glyphs.
+    scaler: ScaleContext,
 }
 
 impl GlyphAtlas {
@@ -68,6 +75,7 @@ impl GlyphAtlas {
             dirty: None,
             generation: 0,
             rasterized: 0,
+            scaler: ScaleContext::new(),
         }
     }
 
@@ -79,9 +87,19 @@ impl GlyphAtlas {
             return Ok(*entry);
         }
 
-        let (metrics, bitmap) = font.fontdue().rasterize_indexed(glyph, px);
+        // The outline is read from the font bytes here, the first time this
+        // glyph is drawn at this size; nothing about it is kept but the
+        // bitmap below.
+        let mut scaler = self.scaler.builder(font.swash()).size(px).hint(false).build();
+        let image = Render::new(&[Source::Outline]).format(Format::Alpha).render(&mut scaler, glyph);
         self.rasterized += 1;
-        let (w, h) = (metrics.width as u32, metrics.height as u32);
+        let Some(image) = image else {
+            self.entries.insert(key, None);
+            return Ok(None);
+        };
+        let placement = image.placement;
+        let bitmap = image.data;
+        let (w, h) = (placement.width, placement.height);
         if w == 0 || h == 0 {
             self.entries.insert(key, None);
             return Ok(None);
@@ -104,6 +122,8 @@ impl GlyphAtlas {
         let s = self.size as f32;
         let entry = AtlasEntry {
             uv: [x as f32 / s, y as f32 / s, (x + w) as f32 / s, (y + h) as f32 / s],
+            left: placement.left,
+            top: placement.top,
             width: w,
             height: h,
         };

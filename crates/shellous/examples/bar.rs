@@ -1,7 +1,7 @@
 //! Example shell: one bar per monitor.
 //!
 //! Run with `cargo run --example bar`. Set `SHELLOUS_LOG=debug` for more
-//! output, and `SHELLOUS_FONT=/path/to/font.ttf` to pick the font.
+//! output. The font (Satoshi) is embedded at compile time.
 //!
 //! - **Workspaces** (Hyprland): one pill per workspace on this bar's
 //!   monitor, live. Clicking a pill switches to it. The active pill springs
@@ -9,9 +9,10 @@
 //!   with a fullscreen window. The list is a keyed `each`, so when a
 //!   workspace appears or goes away the other pills keep their nodes and
 //!   animation state.
-//! - **Title** of the focused window, in the middle.
-//! - **Clock** showing `HH:MM`. A timer fires on each minute boundary and
-//!   sets a signal, so only the clock's text is laid out and redrawn.
+//! - **Title** of the focused window, on the right.
+//! - **Clock** showing `HH:MM`, in the centre. A timer fires on each minute
+//!   boundary and sets a signal, so only the clock's text is laid out and
+//!   redrawn.
 //! - **Dot** on the right: hovering recolors it and bounces its corners.
 //!
 //! Values say themselves how they animate (`.spring()`, `.animate(...)`).
@@ -21,18 +22,20 @@
 //! only wakeups.
 
 use std::error::Error;
-use std::path::PathBuf;
 use std::time::Duration;
 
 use chrono::{Local, Timelike};
 use shellous::calloop::timer::{TimeoutAction, Timer};
 use shellous::{
-    Align, Animate, App, Compositor, Font, Layer, LayerAnchor, LayerConfig, Memo, OutputInfo, ReadSignal, Rgba,
-    Signal, Size, Spring, View, Workspace, WorkspaceId, container, each, memo, motion, row, set_default_font, show,
-    signal, spacer, stack, text,
+    Align, Animate, App, Compositor, Corner, Corners, Element, Font, Layer, LayerAnchor, LayerConfig, Memo,
+    OutputInfo, ReadSignal, Rgba, Signal, Size, View, Workspace, WorkspaceId, column, container, each, fillet,
+    memo, motion, row, set_default_font, show, signal, stack, text,
 };
 
 const BAR_HEIGHT: u32 = 32;
+/// Panel corner radius, and the size of the fillets joining panels to the
+/// screen edge.
+const R: f32 = 14.0;
 /// Longer window titles are cut, so the bar's layout stays put.
 const TITLE_CHARS: usize = 80;
 const BASE: Rgba = Rgba::hex(0x1e1e2eff);
@@ -42,51 +45,63 @@ const SUBTEXT: Rgba = Rgba::hex(0xa6adc8ff);
 const ACCENT: Rgba = Rgba::hex(0x89b4faff);
 const RED: Rgba = Rgba::hex(0xf38ba8ff);
 
-/// Font files tried when `SHELLOUS_FONT` is unset.
-const FONT_CANDIDATES: &[&str] = &[
-    "/run/current-system/sw/share/X11/fonts/DejaVuSans.ttf",
-    "/usr/share/fonts/TTF/DejaVuSans.ttf",
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-    "/usr/share/fonts/dejavu/DejaVuSans.ttf",
-    "/usr/share/fonts/noto/NotoSans-Regular.ttf",
-];
-
-fn load_font() -> Result<Font, Box<dyn Error>> {
-    let path = match std::env::var_os("SHELLOUS_FONT") {
-        Some(path) => PathBuf::from(path),
-        None => FONT_CANDIDATES
-            .iter()
-            .map(PathBuf::from)
-            .find(|p| p.exists())
-            .ok_or("no font found: set SHELLOUS_FONT to a .ttf/.otf file")?,
-    };
-    tracing::info!(path = %path.display(), "loading font");
-    Ok(Font::from_path(&path)?)
-}
+/// The bar's font, built into the binary: no file lookup at startup, and the
+/// font is exactly the one picked here. A small font with only the scripts
+/// the bar shows keeps memory low (Satoshi Regular is 49 KB).
+static FONT: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Satoshi_Complete/Fonts/OTF/Satoshi-Regular.otf"));
 
 /// One bar. Signals and memos created here belong to this bar and are
 /// disposed with it; `clock` and `wm` are shared by all bars.
+///
+/// The surface itself is transparent: three dark panels hang from the
+/// screen's top edge (left, centre, right), each with round bottom corners
+/// and fillets curving its sides into the top edge. The surface is `R`
+/// taller than the space it reserves, for the fillets rounding the screen's
+/// top corners.
 fn bar(output: ReadSignal<OutputInfo>, clock: Signal<String>, wm: Option<Compositor>) -> impl View {
-    let dot_hovered = signal(false);
     let output = output.with_untracked(|o| o.name.clone().unwrap_or_default());
 
-    row()
-        .padding((6, 0))
-        .gap(6)
-        .align(Align::Center)
-        .background(BASE)
-        .children(wm.map(|wm| workspaces(wm, output)))
-        .child(spacer())
-        .children(wm.map(title))
-        .child(spacer())
-        .child(text(clock).font_size(13).color(TEXT))
+    stack()
+        .align(Align::Start)
         .child(
-            container()
-                .size(20, 20)
-                .radius((move || if dot_hovered.get() { 10 } else { 6 }).spring_with(Spring::bouncy()))
-                .background((move || if dot_hovered.get() { ACCENT } else { SURFACE }).animate(motion::FAST))
-                .on_hover(move |h| dot_hovered.set(h)),
+            // Flush with the screen's top-left corner: its right side curves
+            // into the top edge, and a fillet below rounds the screen corner.
+            column()
+                .align(Align::Start)
+                .child(
+                    row()
+                        .align(Align::Start)
+                        .child(panel(Corners { bottom_right: R, ..Corners::ZERO }).children(wm.map(|wm| workspaces(wm, output))))
+                        .child(fillet(Corner::TopLeft).size(R, R).background(BASE)),
+                )
+                .child(fillet(Corner::TopLeft).size(R, R).background(BASE)),
         )
+        .child(
+            row()
+                .align(Align::Start)
+                .align_self((Align::Center, Align::Start))
+                .child(fillet(Corner::TopRight).size(R, R).background(BASE))
+                .child(panel(Corners::bottom(R)).padding((16, 0)).child(text(clock).font_size(13).color(TEXT)))
+                .child(fillet(Corner::TopLeft).size(R, R).background(BASE)),
+        )
+        .child(
+            // Mirrors the left panel.
+            column()
+                .align(Align::End)
+                .align_self((Align::End, Align::Start))
+                .child(
+                    row()
+                        .align(Align::Start)
+                        .child(fillet(Corner::TopRight).size(R, R).background(BASE))
+                        .child(panel(Corners { bottom_left: R, ..Corners::ZERO }).children(wm.map(title))),
+                )
+                .child(fillet(Corner::TopRight).size(R, R).background(BASE)),
+        )
+}
+
+/// A dark panel as tall as the bar, its children in a centered row.
+fn panel(radius: Corners) -> Element {
+    row().height(BAR_HEIGHT).padding((10, 0)).gap(8).align(Align::Center).background(BASE).radius(radius)
 }
 
 /// The workspaces on `output`, as pills.
@@ -97,7 +112,10 @@ fn workspaces(wm: Compositor, output: String) -> impl View {
     let here = memo(move || {
         all.with(|ws| ws.iter().filter(|w| w.monitor.as_deref() == Some(output.as_str())).cloned().collect::<Vec<_>>())
     });
-    row().gap(4).align(Align::Center).child(each(here, |w| w.id, move |w| workspace(w, active, wm)))
+    row()
+        .gap(4)
+        .align(Align::Center)
+        .child(each(here, |w| w.id, move |w| workspace(w, active, wm)))
 }
 
 fn workspace(ws: ReadSignal<Workspace>, active: Memo<Option<WorkspaceId>>, wm: Compositor) -> impl View {
@@ -152,7 +170,7 @@ fn clock_now() -> (String, Duration) {
 
 fn main() -> Result<(), Box<dyn Error>> {
     shellous::logging::init();
-    set_default_font(load_font()?);
+    set_default_font(Font::from_static(FONT)?);
 
     let (now, until_next) = clock_now();
     let clock = signal(now);
@@ -160,7 +178,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut app = App::new(())?;
     // Workspaces and the window title need compositor services; without
     // them the bar shows just the clock.
-    let wm = app.compositor().inspect_err(|error| tracing::warn!(%error, "no compositor services")).ok();
+    let wm = app
+        .compositor()
+        .inspect_err(|error| tracing::warn!(%error, "no compositor services"))
+        .ok();
 
     let app = app.per_output(
         |output| {
@@ -168,7 +189,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             LayerConfig::builder("shellous-bar")
                 .layer(Layer::Top)
                 .anchor(LayerAnchor::HORIZONTAL | LayerAnchor::TOP)
-                .size(Size::new(0, BAR_HEIGHT))
+                // Taller than the space it reserves: the fillets rounding the
+                // screen corners hang below. Clicks there still reach the
+                // windows: the input region covers only what the bar paints.
+                .size(Size::new(0, BAR_HEIGHT + R as u32))
                 .exclusive_zone(BAR_HEIGHT as i32)
         },
         move |output| bar(output, clock, wm),

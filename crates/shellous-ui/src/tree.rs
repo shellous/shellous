@@ -24,12 +24,12 @@ use std::time::Instant;
 
 use shellous_gfx::Quad;
 use shellous_text::{Font, TextLayout, default_font, with_atlas};
-use shellous_types::{Rect, Rgba, Size};
+use shellous_types::{Corner, Rect, Rgba, Size};
 use slotmap::{SlotMap, new_key_type};
 
 use crate::anim::{Interpolate, Running, Transition, Vec4};
 use crate::layout::{Bounds, Child, content_size, place_children_into};
-use crate::style::LayoutStyle;
+use crate::style::{Corners, LayoutStyle};
 
 new_key_type! {
     /// A node in a [`Ui`](crate::Ui) tree. Stable for the node's lifetime.
@@ -40,7 +40,9 @@ new_key_type! {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Paint {
     pub(crate) background: Option<Rgba>,
-    pub(crate) radius: f32,
+    pub(crate) radius: Corners,
+    /// Paints a concave corner piece instead of a box.
+    pub(crate) fillet: Option<Corner>,
     pub(crate) border_width: f32,
     pub(crate) border_color: Rgba,
     /// Multiplies this node and its children.
@@ -53,7 +55,8 @@ impl Default for Paint {
     fn default() -> Self {
         Self {
             background: None,
-            radius: 0.0,
+            radius: Corners::ZERO,
+            fillet: None,
             border_width: 0.0,
             border_color: Rgba::TRANSPARENT,
             opacity: 1.0,
@@ -525,7 +528,11 @@ impl Tree {
     pub(crate) fn root_opaque(&self) -> bool {
         let Some(root) = self.root.and_then(|r| self.nodes.get(r)) else { return false };
         let p = &root.paint;
-        p.background.is_some_and(|c| c.a >= 1.0) && p.radius <= 0.0 && p.opacity >= 1.0 && p.translate == (0.0, 0.0)
+        p.background.is_some_and(|c| c.a >= 1.0)
+            && p.radius.is_square()
+            && p.fillet.is_none()
+            && p.opacity >= 1.0
+            && p.translate == (0.0, 0.0)
     }
 
     pub(crate) fn stats(&self) -> UiStats {
@@ -746,7 +753,13 @@ impl Tree {
             let child = self.scratch_ids[i];
             let measured = self.measure(child);
             let style = self.nodes[child].style;
-            self.scratch_children.push(Child { width: style.width, height: style.height, grow: style.grow, measured });
+            self.scratch_children.push(Child {
+                width: style.width,
+                height: style.height,
+                grow: style.grow,
+                align_self: style.align_self,
+                measured,
+            });
         }
     }
 
@@ -822,6 +835,50 @@ impl Tree {
         path.clear();
         if let Some(root) = self.root {
             self.hit(root, x, y, path);
+        }
+    }
+
+    /// Logical-pixel rects covering every node that paints something or
+    /// handles the pointer, as of the last layout: where the surface should
+    /// take input. Rects inside another one are left out.
+    pub(crate) fn input_rects(&self, out: &mut Vec<Rect>) {
+        out.clear();
+        if let Some(root) = self.root {
+            self.collect_input(root, out);
+        }
+        // Few rects (one per painted node at most); drop the nested ones.
+        let contains = |a: &Rect, b: &Rect| {
+            a.x <= b.x
+                && a.y <= b.y
+                && a.x + a.width as i32 >= b.x + b.width as i32
+                && a.y + a.height as i32 >= b.y + b.height as i32
+        };
+        let mut i = 0;
+        while i < out.len() {
+            let inside = (0..out.len()).any(|j| j != i && contains(&out[j], &out[i]) && (out[j] != out[i] || j < i));
+            if inside {
+                out.swap_remove(i);
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    fn collect_input(&self, id: NodeId, out: &mut Vec<Rect>) {
+        let Some(node) = self.nodes.get(id) else { return };
+        let p = &node.paint;
+        let paints = p.background.is_some() || p.border_width > 0.0 || matches!(node.content, Content::Text(_));
+        let handles = node.on_click.is_some() || node.on_hover.is_some();
+        if (paints || handles) && !matches!(node.content, Content::Fragment) {
+            let v = node.visual;
+            let (x0, y0) = (v.x.floor(), v.y.floor());
+            let (x1, y1) = ((v.x + v.w).ceil(), (v.y + v.h).ceil());
+            if x1 > x0 && y1 > y0 {
+                out.push(Rect::new(x0 as i32, y0 as i32, (x1 - x0) as u32, (y1 - y0) as u32));
+            }
+        }
+        for child in &node.children {
+            self.collect_input(*child, out);
         }
     }
 
@@ -980,7 +1037,8 @@ fn emit_glyphs(
         for g in layout.glyphs() {
             match atlas.glyph(layout.font(), g.glyph, layout.px()) {
                 Ok(Some(e)) => {
-                    let rect = [x + g.x.round(), y + g.y.round(), e.width as f32, e.height as f32];
+                    let (gx, gy) = (g.x + e.left as f32, g.y - e.top as f32);
+                    let rect = [x + gx.round(), y + gy.round(), e.width as f32, e.height as f32];
                     quads.push(Quad::glyph(rect, e.uv, color));
                 }
                 Ok(None) => {}
@@ -997,10 +1055,10 @@ fn summarize(quads: &[Quad]) -> Option<Drawn> {
     let [mut x0, mut y0, w, h] = first.rect;
     let (mut x1, mut y1) = (x0 + w, y0 + h);
     for q in quads {
-        for v in q.rect.iter().chain(&q.color).chain(&q.border_color).chain(&q.uv) {
+        for v in q.rect.iter().chain(&q.color).chain(&q.border_color).chain(&q.data) {
             v.to_bits().hash(&mut hasher);
         }
-        (q.radius.to_bits(), q.border_width.to_bits(), q.kind.to_bits()).hash(&mut hasher);
+        (q.border_width.to_bits(), q.kind).hash(&mut hasher);
         let [x, y, w, h] = q.rect;
         x0 = x0.min(x);
         y0 = y0.min(y);
@@ -1029,8 +1087,12 @@ fn make_quad(paint: &Paint, b: Bounds, opacity: f32, scale: f32) -> Option<Quad>
     if x1 <= x0 || y1 <= y0 {
         return None;
     }
+    if let Some(filled) = paint.fillet {
+        let color = paint.background.unwrap_or(Rgba::TRANSPARENT);
+        return Some(Quad::fillet(x0, y0, x1 - x0, y1 - y0, color, filled).with_opacity(opacity));
+    }
     let quad = Quad::new(x0, y0, x1 - x0, y1 - y0, paint.background.unwrap_or(Rgba::TRANSPARENT))
-        .radius(paint.radius * scale)
+        .radii(paint.radius.map(|r| r * scale).to_array())
         .border(paint.border_width * scale, paint.border_color)
         .with_opacity(opacity);
     Some(quad)
@@ -1095,7 +1157,7 @@ pub(crate) mod slot {
     use shellous_types::Rgba;
 
     use super::{Content, Node, NodeId, Slot, Tree};
-    use crate::style::Length;
+    use crate::style::{Corners, Length};
 
     /// A tenth of a logical pixel: invisible even at 2x scale.
     const PX: f32 = 0.1;
@@ -1125,7 +1187,7 @@ pub(crate) mod slot {
     paint_slot!(Opacity, 0, UNIT, f32, |n| Some(n.paint.opacity), |p, v| p.opacity = v.clamp(0.0, 1.0));
     paint_slot!(TranslateX, 1, PX, f32, |n| Some(n.paint.translate.0), |p, v| p.translate.0 = v);
     paint_slot!(TranslateY, 2, PX, f32, |n| Some(n.paint.translate.1), |p, v| p.translate.1 = v);
-    paint_slot!(Radius, 3, PX, f32, |n| Some(n.paint.radius), |p, v| p.radius = v.max(0.0));
+    paint_slot!(Radius, 3, PX, Corners, |n| Some(n.paint.radius), |p, v| p.radius = v.map(|r| r.max(0.0)));
     paint_slot!(BorderWidth, 4, PX, f32, |n| Some(n.paint.border_width), |p, v| p.border_width = v.max(0.0));
     paint_slot!(Background, 5, UNIT, Rgba, |n| n.paint.background, |p, v| p.background = Some(v));
     paint_slot!(BorderColor, 6, UNIT, Rgba, |n| Some(n.paint.border_color), |p, v| p.border_color = v);

@@ -15,7 +15,7 @@ use std::marker::PhantomData;
 use shellous_reactive::{Binding, Memo, Prop, ReadSignal, Signal};
 
 use crate::anim::{Animated, Interpolate, Transition};
-use crate::style::{Insets, Length};
+use crate::style::{Align, AlignSelf, Corners, Insets, Length};
 
 /// Value types that convert to a prop's type `T`: `8` to `f32` or `Length`,
 /// `&str` to `String`, `(4, 8)` to padding, and every type to itself.
@@ -34,6 +34,12 @@ macro_rules! numbers_convert {
         impl Convert<Length> for $ty {
             fn convert(self) -> Length {
                 Length::Px(self as f32)
+            }
+        }
+
+        impl Convert<Corners> for $ty {
+            fn convert(self) -> Corners {
+                Corners::all(self as f32)
             }
         }
 
@@ -78,6 +84,32 @@ impl<A: Convert<f32>, B: Convert<f32>> Convert<Insets> for (A, B) {
 impl<A: Convert<f32>, B: Convert<f32>, C: Convert<f32>, D: Convert<f32>> Convert<Insets> for (A, B, C, D) {
     fn convert(self) -> Insets {
         Insets { left: self.0.convert(), top: self.1.convert(), right: self.2.convert(), bottom: self.3.convert() }
+    }
+}
+
+/// `(top_left, top_right, bottom_right, bottom_left)` corner radii.
+impl<A: Convert<f32>, B: Convert<f32>, C: Convert<f32>, D: Convert<f32>> Convert<Corners> for (A, B, C, D) {
+    fn convert(self) -> Corners {
+        Corners {
+            top_left: self.0.convert(),
+            top_right: self.1.convert(),
+            bottom_right: self.2.convert(),
+            bottom_left: self.3.convert(),
+        }
+    }
+}
+
+/// One alignment for both axes.
+impl Convert<AlignSelf> for Align {
+    fn convert(self) -> AlignSelf {
+        AlignSelf { x: self, y: self }
+    }
+}
+
+/// `(horizontal, vertical)` alignment.
+impl Convert<AlignSelf> for (Align, Align) {
+    fn convert(self) -> AlignSelf {
+        AlignSelf { x: self.0, y: self.1 }
     }
 }
 

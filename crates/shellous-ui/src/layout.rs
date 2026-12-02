@@ -5,7 +5,7 @@
 //! The tree calls these with cached child measurements, so only changed
 //! nodes are recomputed.
 
-use crate::style::{Align, Direction, Justify, Length, LayoutStyle};
+use crate::style::{Align, AlignSelf, Direction, Justify, Length, LayoutStyle};
 
 /// Logical-pixel rectangle.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -33,6 +33,8 @@ pub(crate) struct Child {
     pub(crate) height: Length,
     /// Fill weight on the parent's main axis when that size is `Fit`.
     pub(crate) grow: f32,
+    /// Overrides the parent's alignment for this child.
+    pub(crate) align_self: Option<AlignSelf>,
     /// The child's content size (padding included).
     pub(crate) measured: (f32, f32),
 }
@@ -108,9 +110,10 @@ fn align_offset(align: Align, free: f32) -> f32 {
 }
 
 fn place_stacked(align: Align, content: Bounds, c: &Child) -> Bounds {
-    let w = cross_size(c.width, content.w, c.measured.0, align);
-    let h = cross_size(c.height, content.h, c.measured.1, align);
-    Bounds::new(content.x + align_offset(align, content.w - w), content.y + align_offset(align, content.h - h), w, h)
+    let AlignSelf { x: ax, y: ay } = c.align_self.unwrap_or(AlignSelf { x: align, y: align });
+    let w = cross_size(c.width, content.w, c.measured.0, ax);
+    let h = cross_size(c.height, content.h, c.measured.1, ay);
+    Bounds::new(content.x + align_offset(ax, content.w - w), content.y + align_offset(ay, content.h - h), w, h)
 }
 
 fn place_line(style: &LayoutStyle, content: Bounds, children: &[Child], horizontal: bool, out: &mut Vec<Bounds>) {
@@ -166,8 +169,9 @@ fn place_line(style: &LayoutStyle, content: Bounds, children: &[Child], horizont
         .map(|c| {
             let main = main_size(c);
             let (cl, cm) = cross_len(c);
-            let cross = cross_size(cl, cross_avail, cm, style.align);
-            let cross_pos = cross_origin + align_offset(style.align, cross_avail - cross);
+            let align = c.align_self.map_or(style.align, |a| if horizontal { a.y } else { a.x });
+            let cross = cross_size(cl, cross_avail, cm, align);
+            let cross_pos = cross_origin + align_offset(align, cross_avail - cross);
             let bounds = if horizontal {
                 Bounds::new(cursor, cross_pos, main, cross)
             } else {
@@ -191,11 +195,11 @@ mod tests {
     }
 
     fn fit(w: f32, h: f32) -> Child {
-        Child { width: Length::Fit, height: Length::Fit, grow: 0.0, measured: (w, h) }
+        Child { width: Length::Fit, height: Length::Fit, grow: 0.0, align_self: None, measured: (w, h) }
     }
 
     fn sized(width: Length, height: Length) -> Child {
-        Child { width, height, grow: 0.0, measured: (0.0, 0.0) }
+        Child { width, height, grow: 0.0, align_self: None, measured: (0.0, 0.0) }
     }
 
     fn style(direction: Direction) -> LayoutStyle {
@@ -279,6 +283,22 @@ mod tests {
         let out = place_children(&s, FRAME, &[fit(100.0, 20.0), fit(10.0, 10.0)]);
         assert_eq!(out[0], FRAME);
         assert_eq!(out[1], Bounds::new(45.0, 5.0, 10.0, 10.0));
+    }
+
+    #[test]
+    fn align_self_overrides_per_child() {
+        // A stack placing three children: top-left, top-centre, bottom-right.
+        let s = LayoutStyle { align: Align::Start, ..style(Direction::Stack) };
+        let at = |x, y| Child { align_self: Some(AlignSelf { x, y }), ..fit(10.0, 4.0) };
+        let out = place_children(&s, FRAME, &[fit(10.0, 4.0), at(Align::Center, Align::Start), at(Align::End, Align::End)]);
+        assert_eq!(out[0], Bounds::new(0.0, 0.0, 10.0, 4.0), "parent's align");
+        assert_eq!(out[1], Bounds::new(45.0, 0.0, 10.0, 4.0));
+        assert_eq!(out[2], Bounds::new(90.0, 16.0, 10.0, 4.0));
+
+        // In a row only the vertical part applies.
+        let row = LayoutStyle { align: Align::Start, ..style(Direction::Row) };
+        let out = place_children(&row, FRAME, &[fit(10.0, 4.0), at(Align::End, Align::End)]);
+        assert_eq!(out[1], Bounds::new(10.0, 16.0, 10.0, 4.0));
     }
 
     #[test]

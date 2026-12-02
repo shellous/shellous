@@ -6,7 +6,7 @@ license.workspace = true
 
 [dependencies]
 shellous-types.workspace = true
-fontdue.workspace        = true
+swash.workspace          = true
 tracing.workspace        = true
 
 [lints]

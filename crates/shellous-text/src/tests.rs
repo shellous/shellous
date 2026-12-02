@@ -41,7 +41,7 @@ fn spaces_have_no_glyph_quads() {
 fn atlas_rasterizes_each_glyph_once() {
     let Some(font) = test_font() else { return };
     let mut atlas = GlyphAtlas::new(256);
-    let a = font.fontdue().lookup_glyph_index('a');
+    let a = font.glyph_index('a');
     let first = atlas.glyph(&font, a, 20.0).unwrap().unwrap();
     let again = atlas.glyph(&font, a, 20.0).unwrap().unwrap();
     assert_eq!(first, again);
@@ -58,7 +58,7 @@ fn atlas_rasterizes_each_glyph_once() {
 fn full_atlas_reports_and_reset_recovers() {
     let Some(font) = test_font() else { return };
     let mut atlas = GlyphAtlas::new(64);
-    let glyphs: Vec<u16> = ('A'..='Z').map(|c| font.fontdue().lookup_glyph_index(c)).collect();
+    let glyphs: Vec<u16> = ('A'..='Z').map(|c| font.glyph_index(c)).collect();
     let full = glyphs.iter().any(|g| atlas.glyph(&font, *g, 24.0).is_err());
     assert!(full, "26 glyphs at 24px cannot fit in 64x64");
 

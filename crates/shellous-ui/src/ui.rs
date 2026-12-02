@@ -5,7 +5,7 @@ use std::time::Instant;
 use shellous_gfx::{AtlasUpload, Quad};
 use shellous_reactive::{Owner, create_root};
 use shellous_text::with_atlas;
-use shellous_types::Size;
+use shellous_types::{Rect, Size};
 
 use crate::tree::{Damage, HoverHandler, NodeId, Tree, UiStats};
 use crate::view::{BuildCx, View};
@@ -27,6 +27,12 @@ pub struct Ui {
     hovered: Vec<NodeId>,
     /// Reused hit-test buffer.
     path: Vec<NodeId>,
+    /// Input region last returned by [`Ui::input_region_changed`], and the
+    /// tree state it was computed for.
+    input: Vec<Rect>,
+    input_key: Option<(u64, u64, u64)>,
+    /// Reused buffer for computing it.
+    input_scratch: Vec<Rect>,
 }
 
 impl Ui {
@@ -39,7 +45,16 @@ impl Ui {
             let root = view.build(&mut cx);
             tree.borrow_mut().set_root(root);
         });
-        Self { tree, owner: Some(owner), pointer: None, hovered: Vec::new(), path: Vec::new() }
+        Self {
+            tree,
+            owner: Some(owner),
+            pointer: None,
+            hovered: Vec::new(),
+            path: Vec::new(),
+            input: Vec::new(),
+            input_key: None,
+            input_scratch: Vec::new(),
+        }
     }
 
     /// Called when the tree changes after being drawn (or when an animation
@@ -164,6 +179,29 @@ impl Ui {
         for (handler, entered) in calls {
             handler(entered);
         }
+    }
+
+    /// Where the view paints or handles the pointer, in logical pixels: the
+    /// input region to give the surface, so clicks on transparent parts go
+    /// to whatever is below it. `None` when it has not changed since the
+    /// last call (call after [`Ui::paint`]).
+    ///
+    /// Recomputed only after a layout, rebuild or paint patch, and then only
+    /// reported if the rects differ.
+    pub fn input_region_changed(&mut self) -> Option<&[Rect]> {
+        let stats = self.stats();
+        let key = (stats.layouts, stats.rebuilds, stats.patches);
+        if self.input_key == Some(key) {
+            return None;
+        }
+        // The first call always reports, even an empty region.
+        let first = self.input_key.replace(key).is_none();
+        self.tree.borrow().input_rects(&mut self.input_scratch);
+        if !first && self.input_scratch == self.input {
+            return None;
+        }
+        std::mem::swap(&mut self.input, &mut self.input_scratch);
+        Some(&self.input)
     }
 
     pub fn stats(&self) -> UiStats {

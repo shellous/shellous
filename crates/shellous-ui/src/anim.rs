@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use shellous_types::Rgba;
 
-use crate::style::Length;
+use crate::style::{Corners, Length};
 use crate::tree::{NodeId, Tree};
 
 /// Shape of a tween over time, `t` in `0.0..=1.0`.
@@ -161,6 +161,16 @@ impl Interpolate for Rgba {
 
     fn fade_from(target: Self) -> Option<Self> {
         Some(Rgba { a: 0.0, ..target })
+    }
+}
+
+impl Interpolate for Corners {
+    fn to_vec4(self) -> Option<Vec4> {
+        Some(self.to_array())
+    }
+
+    fn from_vec4(v: Vec4) -> Self {
+        Corners::from_array(v.map(|r| r.max(0.0)))
     }
 }
 

@@ -1,23 +1,23 @@
 //! Instanced quads in one shader and one draw call:
 //! - rounded rectangles with optional border: the fragment shader evaluates a
-//!   signed distance to the rounded box, giving exact anti-aliased edges at
-//!   any (fractional) scale without tessellation;
-//! - glyphs: a coverage lookup in the glyph atlas texture.
+//!   signed distance to the rounded box (one radius per corner), giving exact
+//!   anti-aliased edges at any (fractional) scale without tessellation;
+//! - glyphs: a coverage lookup in the glyph atlas texture;
+//! - fillets: a square minus a quarter circle, the piece that makes a concave
+//!   (inward) corner where a panel meets another edge.
 //!
-//! Both kinds share the instance format, so a display list mixing them draws
-//! in order with one call and z-order comes for free.
+//! All kinds share the instance format, so a display list mixing them draws
+//! in order with one call and z-order comes for free. The format is 72 bytes:
+//! fields one kind does not need are reused by the other (`data`).
 
 use std::ffi::CString;
 use std::mem::{offset_of, size_of};
 use std::ptr;
 
-use shellous_types::{Rect, Rgba};
+use shellous_types::{Corner, Rect, Rgba};
 
 use crate::error::GfxError;
 use crate::gl::{self, Gles2, types::*};
-
-const KIND_RECT: f32 = 0.0;
-const KIND_GLYPH: f32 = 1.0;
 
 /// One rounded rectangle or glyph, in buffer pixels (origin top-left).
 #[repr(C)]
@@ -29,30 +29,63 @@ pub struct Quad {
     pub color: [f32; 4],
     /// Border, premultiplied alpha. Ignored when `border_width` is 0.
     pub border_color: [f32; 4],
-    /// Corner radius, clamped to half the shorter side.
-    pub radius: f32,
     /// Border thickness, drawn inside the rect.
     pub border_width: f32,
-    /// Glyphs: atlas `u0, v0, u1, v1`.
-    pub uv: [f32; 4],
-    /// 0 = rounded rect, 1 = glyph.
-    pub kind: f32,
+    /// Rects: corner radii, top-left, top-right, bottom-right, bottom-left,
+    /// each clamped to half the shorter side. Glyphs: atlas `u0, v0, u1, v1`.
+    /// Fillets: the filled corner in `data[0]` (0 top-left, 1 top-right,
+    /// 2 bottom-right, 3 bottom-left).
+    pub data: [f32; 4],
+    /// [`Quad::RECT`], [`Quad::GLYPH`] or [`Quad::FILLET`].
+    pub kind: u32,
 }
 
+const _: () = assert!(size_of::<Quad>() == 72);
+
 impl Quad {
+    /// `kind` of a rounded rect.
+    pub const RECT: u32 = 0;
+    /// `kind` of a glyph.
+    pub const GLYPH: u32 = 1;
+    /// `kind` of a fillet.
+    pub const FILLET: u32 = 2;
+
     /// A filled rect. `color` is straight alpha; it is premultiplied here.
     pub fn new(x: f32, y: f32, width: f32, height: f32, color: Rgba) -> Self {
-        Self { rect: [x, y, width, height], color: premul(color), kind: KIND_RECT, ..Self::default() }
+        Self { rect: [x, y, width, height], color: premul(color), kind: Self::RECT, ..Self::default() }
     }
 
     /// A glyph bitmap drawn from the atlas at `uv`, tinted with `color`.
     /// Place it on whole pixels, at the bitmap's size, for exact sampling.
     pub fn glyph(rect: [f32; 4], uv: [f32; 4], color: Rgba) -> Self {
-        Self { rect, uv, color: premul(color), kind: KIND_GLYPH, ..Self::default() }
+        Self { rect, data: uv, color: premul(color), kind: Self::GLYPH, ..Self::default() }
     }
 
-    pub fn radius(mut self, radius: f32) -> Self {
-        self.radius = radius;
+    /// A fillet filling the `filled` corner of its box: the box minus a
+    /// quarter circle (radius: the shorter side) centred on the opposite
+    /// corner. Placed against a panel, it continues the panel's edge into a
+    /// concave curve. Snap it to whole pixels: its straight edges are not
+    /// anti-aliased, so it joins its neighbours without a seam.
+    pub fn fillet(x: f32, y: f32, width: f32, height: f32, color: Rgba, filled: Corner) -> Self {
+        let corner = match filled {
+            Corner::TopLeft => 0.0,
+            Corner::TopRight => 1.0,
+            Corner::BottomRight => 2.0,
+            Corner::BottomLeft => 3.0,
+        };
+        let data = [corner, 0.0, 0.0, 0.0];
+        Self { rect: [x, y, width, height], color: premul(color), data, kind: Self::FILLET, ..Self::default() }
+    }
+
+    /// The same radius on every corner.
+    pub fn radius(self, radius: f32) -> Self {
+        self.radii([radius; 4])
+    }
+
+    /// Corner radii: top-left, top-right, bottom-right, bottom-left.
+    pub fn radii(mut self, radii: [f32; 4]) -> Self {
+        debug_assert_eq!(self.kind, Self::RECT, "glyphs have no corners");
+        self.data = radii;
         self
     }
 
@@ -90,9 +123,9 @@ const VERTEX: &str = r"#version 300 es
 layout(location = 0) in vec4 a_rect;
 layout(location = 1) in vec4 a_color;
 layout(location = 2) in vec4 a_border_color;
-layout(location = 3) in vec2 a_params; // radius, border width
-layout(location = 4) in vec4 a_uv;
-layout(location = 5) in float a_kind;
+layout(location = 3) in float a_border_width;
+layout(location = 4) in vec4 a_data; // rect: corner radii; glyph: uv; fillet: corner
+layout(location = 5) in uint a_kind;
 
 uniform vec2 u_viewport;
 
@@ -100,24 +133,31 @@ out vec2 v_local;
 out vec2 v_half;
 out vec4 v_color;
 out vec4 v_border_color;
-out vec2 v_params;
-out vec2 v_uv;
-flat out float v_kind;
+out float v_border_width;
+out vec4 v_data;
+flat out uint v_kind;
+
+const uint KIND_RECT = 0u;
+const uint KIND_GLYPH = 1u;
+const uint KIND_FILLET = 2u;
 
 void main() {
     // Triangle strip corners: (0,0) (1,0) (0,1) (1,1).
     vec2 corner = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1));
+    bool glyph = a_kind == KIND_GLYPH;
     // Rects grow by 1px so the anti-aliased edge is not clipped; glyphs map
-    // their bitmap 1:1.
-    float grow = a_kind > 0.5 ? 0.0 : 1.0;
+    // their bitmap 1:1, and fillets keep hard straight edges.
+    float grow = a_kind == KIND_RECT ? 1.0 : 0.0;
     vec2 pos = a_rect.xy - grow + corner * (a_rect.zw + 2.0 * grow);
 
     v_half = a_rect.zw * 0.5;
     v_local = pos - (a_rect.xy + v_half);
     v_color = a_color;
     v_border_color = a_border_color;
-    v_params = a_params;
-    v_uv = mix(a_uv.xy, a_uv.zw, corner);
+    v_border_width = a_border_width;
+    // Glyphs: this corner's atlas coordinate. Rects, fillets: as given, the
+    // same at every vertex.
+    v_data = glyph ? vec4(mix(a_data.xy, a_data.zw, corner), 0.0, 0.0) : a_data;
     v_kind = a_kind;
 
     vec2 ndc = pos / u_viewport * 2.0 - 1.0;
@@ -134,32 +174,49 @@ in vec2 v_local;
 in vec2 v_half;
 in vec4 v_color;
 in vec4 v_border_color;
-in vec2 v_params;
-in vec2 v_uv;
-flat in float v_kind;
+in float v_border_width;
+in vec4 v_data;
+flat in uint v_kind;
 
 out vec4 frag;
 
-float sd_round_box(vec2 p, vec2 half_size, float r) {
-    vec2 q = abs(p) - half_size + r;
-    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+const uint KIND_RECT = 0u;
+const uint KIND_GLYPH = 1u;
+const uint KIND_FILLET = 2u;
+
+// Signed distance to a box with one radius per corner; `r` is top-left,
+// top-right, bottom-right, bottom-left, and y grows downward.
+float sd_round_box(vec2 p, vec2 half_size, vec4 r) {
+    vec2 side = p.x > 0.0 ? r.yz : r.xw; // (top, bottom) on this side
+    float radius = p.y > 0.0 ? side.y : side.x;
+    radius = min(radius, min(half_size.x, half_size.y));
+    vec2 q = abs(p) - half_size + radius;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
 }
 
 void main() {
-    if (v_kind > 0.5) {
-        frag = v_color * texture(u_atlas, v_uv).r; // premultiplied
+    if (v_kind == KIND_GLYPH) {
+        frag = v_color * texture(u_atlas, v_data.xy).r; // premultiplied
+        return;
+    }
+    if (v_kind == KIND_FILLET) {
+        // Outward direction of the filled corner; the hollow circle is
+        // centred on the opposite corner, radius the shorter side.
+        uint c = uint(v_data.x + 0.5);
+        vec2 dir = vec2(c == 1u || c == 2u ? 1.0 : -1.0, c >= 2u ? 1.0 : -1.0);
+        float r = 2.0 * min(v_half.x, v_half.y);
+        float d = r - length(v_local + dir * v_half);
+        frag = v_color * clamp(0.5 - d, 0.0, 1.0);
         return;
     }
 
-    float r = min(v_params.x, min(v_half.x, v_half.y));
-    float d = sd_round_box(v_local, v_half, r);
+    float d = sd_round_box(v_local, v_half, v_data);
     // 1px wide edge ramp centered on the boundary.
     float coverage = clamp(0.5 - d, 0.0, 1.0);
 
     vec4 color = v_color;
-    float border = v_params.y;
-    if (border > 0.0) {
-        float inner = clamp(0.5 - (d + border), 0.0, 1.0);
+    if (v_border_width > 0.0) {
+        float inner = clamp(0.5 - (d + v_border_width), 0.0, 1.0);
         color = mix(v_border_color, v_color, inner);
     }
     frag = color * coverage; // premultiplied
@@ -225,9 +282,12 @@ impl QuadRenderer {
             attrib(0, 4, offset_of!(Quad, rect));
             attrib(1, 4, offset_of!(Quad, color));
             attrib(2, 4, offset_of!(Quad, border_color));
-            attrib(3, 2, offset_of!(Quad, radius)); // radius, border_width are adjacent
-            attrib(4, 4, offset_of!(Quad, uv));
-            attrib(5, 1, offset_of!(Quad, kind));
+            attrib(3, 1, offset_of!(Quad, border_width));
+            attrib(4, 4, offset_of!(Quad, data));
+            // An integer attribute: compared exactly in the shaders.
+            gl.EnableVertexAttribArray(5);
+            gl.VertexAttribIPointer(5, 1, gl::UNSIGNED_INT, stride, offset_of!(Quad, kind) as *const _);
+            gl.VertexAttribDivisor(5, 1);
 
             gl.BindVertexArray(0);
             gl.BindBuffer(gl::ARRAY_BUFFER, 0);

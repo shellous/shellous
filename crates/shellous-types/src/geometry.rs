@@ -37,3 +37,12 @@ impl Rect {
         Self::new(0, 0, size.width, size.height)
     }
 }
+
+/// A corner of a rectangle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Corner {
+    TopLeft,
+    TopRight,
+    BottomRight,
+    BottomLeft,
+}

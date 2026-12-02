@@ -93,9 +93,12 @@ impl Shell {
     /// The view is built once. After that, a change to a value one of its
     /// props is bound to updates that prop and redraws the surface: no
     /// rebuild. Pointer hover and clicks are routed to it, and the surface's
-    /// opaque region follows the view's root background. The surface is
-    /// cleared to transparent before the view draws, then [`App::on_draw`]
-    /// (if set) draws on top.
+    /// opaque region follows the view's root background. The input region
+    /// follows what the view paints or handles the pointer in: clicks on
+    /// transparent parts reach the surface below, so a surface can be taller
+    /// than its exclusive zone (for decorations hanging below a bar) without
+    /// blocking clicks there. The surface is cleared to transparent before
+    /// the view draws, then [`App::on_draw`] (if set) draws on top.
     pub fn mount(&mut self, id: SurfaceId, view: impl View) -> Result<(), Error> {
         let slot = self.slots.get_mut(id).ok_or(Error::SurfaceNotFound(id))?;
         // The old view's scope is disposed when it drops.
@@ -111,7 +114,11 @@ impl Shell {
     /// Removes the view mounted on `id`, if any.
     pub fn unmount(&mut self, id: SurfaceId) {
         if let Some(slot) = self.slots.get_mut(id) {
-            slot.ui = None;
+            if slot.ui.take().is_some()
+                && let Err(error) = self.wayland.set_input_region(id, None)
+            {
+                tracing::warn!(?id, %error, "resetting input region failed");
+            }
             slot.dirty = true;
         }
     }
@@ -412,6 +419,12 @@ impl<D> State<D> {
                         wayland.set_opaque_region(id, state.0.then_some(&full[..]))?;
                         *opaque = Some(state);
                     }
+                    // Clicks on what the view leaves transparent go through
+                    // to what is below. `on_draw` may paint anywhere, so with
+                    // it the whole surface keeps taking input.
+                    if !custom && let Some(rects) = ui.input_region_changed() {
+                        wayland.set_input_region(id, Some(rects))?;
+                    }
                 }
 
                 // Running animations in the view, or `Frame::animate` from
@@ -441,6 +454,7 @@ impl<D> State<D> {
                 // any tracking: hover handlers write signals.
                 if let Some(ui) = &mut slot.ui {
                     batch(|| ui.refresh_hover());
+                    tracing::trace!(?id, stats = ?ui.stats(), "frame");
                 }
                 Ok(())
             })();

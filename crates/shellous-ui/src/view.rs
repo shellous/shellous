@@ -12,10 +12,10 @@ use std::rc::{Rc, Weak};
 
 use shellous_reactive::{Owner, ReadSignal, Signal, create_root, effect, signal, untrack};
 use shellous_text::Font;
-use shellous_types::Rgba;
+use shellous_types::{Corner, Rgba};
 
 use crate::bind::{Bind, IntoBind, Source};
-use crate::style::{Align, Direction, Insets, Justify, LayoutStyle, Length};
+use crate::style::{Align, AlignSelf, Corners, Direction, Insets, Justify, LayoutStyle, Length};
 use crate::tree::{ClickHandler, Content, HoverHandler, NodeId, Slot, Text, Tree, slot};
 
 /// Something that can be built into nodes.
@@ -133,9 +133,10 @@ struct Props {
     gap: Option<Bind<f32>>,
     grow: Option<Bind<f32>>,
     align: Option<Bind<Align>>,
+    align_self: Option<Bind<AlignSelf>>,
     justify: Option<Bind<Justify>>,
     background: Option<Bind<Rgba>>,
-    radius: Option<Bind<f32>>,
+    radius: Option<Bind<Corners>>,
     border_width: Option<Bind<f32>>,
     border_color: Option<Bind<Rgba>>,
     opacity: Option<Bind<f32>>,
@@ -144,6 +145,7 @@ struct Props {
     text: Option<Bind<String>>,
     font: Option<Font>,
     font_size: Option<Bind<f32>>,
+    fillet: Option<Corner>,
     color: Option<Bind<Rgba>>,
 }
 
@@ -216,6 +218,30 @@ pub fn rect() -> Element {
     container()
 }
 
+/// A concave corner piece: its box filled except a quarter circle centred on
+/// the corner opposite `filled` (radius: the box's shorter side). Size it
+/// square and put it against a panel so the panel's edge curves inward into
+/// the next edge, e.g. a bar panel flowing into the screen's top edge:
+///
+/// ```
+/// # use shellous_ui::{Corner, Corners, fillet, row, Align};
+/// # use shellous_types::Rgba;
+/// let bg = Rgba::hex(0x1e1e2eff);
+/// // A panel with a round bottom-right corner whose top edge continues
+/// // to the right in a curve.
+/// row()
+///     .align(Align::Start)
+///     .child(row().size(120, 32).background(bg).radius(Corners { bottom_right: 14.0, ..Corners::ZERO }))
+///     .child(fillet(Corner::TopLeft).size(14, 14).background(bg));
+/// ```
+///
+/// One extra quad, as cheap as a rect. Only `background` paints it.
+pub fn fillet(filled: Corner) -> Element {
+    let mut element = container();
+    element.props.fillet = Some(filled);
+    element
+}
+
 /// Takes up the free space along its parent's main axis.
 pub fn spacer() -> Element {
     container().grow(1)
@@ -279,6 +305,11 @@ impl Element {
         align: Align
     );
     setter!(
+        /// Where this node sits in its parent, overriding the parent's
+        /// `align`: an [`Align`] for both axes or `(x, y)`. See [`AlignSelf`].
+        align_self: AlignSelf
+    );
+    setter!(
         /// Main-axis distribution of children.
         justify: Justify
     );
@@ -292,8 +323,10 @@ impl Element {
 
     setter!(background: Rgba);
     setter!(
-        /// Corner radius.
-        radius: f32
+        /// Corner radii: one number for all corners,
+        /// `(top_left, top_right, bottom_right, bottom_left)` or a
+        /// [`Corners`]. Each is clamped to half the shorter side.
+        radius: Corners
     );
     setter!(
         /// Border thickness, drawn inside the box.
@@ -380,6 +413,7 @@ impl View for Element {
             gap,
             grow,
             align,
+            align_self,
             justify,
             background,
             radius,
@@ -391,6 +425,7 @@ impl View for Element {
             text,
             font,
             font_size,
+            fillet,
             color,
         } = *props;
 
@@ -418,6 +453,12 @@ impl View for Element {
         }
         if let Some(bind) = padding {
             cx.bind_plain(id, bind, |t, id, v| t.update_layout(id, |s| s.padding = v));
+        }
+        if let Some(bind) = align_self {
+            cx.bind_plain(id, bind, |t, id, v| t.update_layout(id, |s| s.align_self = Some(v)));
+        }
+        if let Some(filled) = fillet {
+            cx.with_tree(|t| t.update_paint(id, |p| p.fillet = Some(filled)));
         }
         if let Some(bind) = align {
             cx.bind_plain(id, bind, |t, id, v| t.update_layout(id, |s| s.align = v));

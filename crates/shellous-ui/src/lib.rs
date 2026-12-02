@@ -40,10 +40,13 @@ pub use anim::{Animate, Animated, Easing, Interpolate, Spring, Transition, anima
 pub use bind::{FromAnimated, FromFn, FromSignal, Static};
 pub use bind::{Bind, Convert, IntoBind};
 pub use shellous_text::{Font, FontError, set_default_font};
-pub use style::{Align, Insets, Justify, Length, fill, pct};
+pub use shellous_types::Corner;
+pub use style::{Align, AlignSelf, Corners, Insets, Justify, Length, fill, pct};
 pub use tree::{Damage, NodeId, UiStats};
 pub use ui::Ui;
-pub use view::{BuildCx, Dynamic, Element, View, column, container, each, either, rect, row, show, spacer, stack, text};
+pub use view::{
+    BuildCx, Dynamic, Element, View, column, container, each, either, fillet, rect, row, show, spacer, stack, text,
+};
 
 #[cfg(test)]
 mod tests;

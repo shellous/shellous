@@ -59,9 +59,9 @@ pub use shellous_reactive::{
     untrack,
 };
 pub use shellous_ui::{
-    Align, Animate, Animated, Damage, Dynamic, Easing, Element, Font, FontError, Insets, IntoBind, Justify, Length,
-    Spring, Transition, Ui, View, animated, column, container, each, either, fill, motion, pct, rect, row,
-    set_default_font, show, spacer, stack, text,
+    Align, AlignSelf, Animate, Animated, Corner, Corners, Damage, Dynamic, Easing, Element, Font, FontError, Insets,
+    IntoBind, Justify, Length, Spring, Transition, Ui, View, animated, column, container, each, either, fill, fillet,
+    motion, pct, rect, row, set_default_font, show, spacer, stack, text,
 };
 pub use shellous_wayland::{
     KeyboardInteractivity, Layer, LayerAnchor, LayerConfig, LayerConfigBuilder, Margin, OutputId, OutputInfo, Rect,
