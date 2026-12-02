@@ -12,6 +12,9 @@ pub enum Error {
     #[error("event loop: {0}")]
     Loop(#[from] calloop::Error),
 
+    #[error(transparent)]
+    Compositor(#[from] shellous_compositor::CompositorError),
+
     #[error("surface {0:?} does not exist")]
     SurfaceNotFound(shellous_wayland::SurfaceId),
 }

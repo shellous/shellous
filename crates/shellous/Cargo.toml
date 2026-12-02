@@ -14,6 +14,7 @@ shellous-wayland.workspace   = true
 shellous-gfx.workspace       = true
 shellous-reactive.workspace  = true
 shellous-ui.workspace        = true
+shellous-compositor.workspace = true
 calloop.workspace            = true
 slotmap.workspace            = true
 thiserror.workspace          = true

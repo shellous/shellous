@@ -47,11 +47,13 @@ pub use app::{App, Frame, Shell};
 pub use error::{BoxError, Error};
 
 pub use calloop;
+pub use shellous_compositor as compositor;
 pub use shellous_gfx as gfx;
 pub use shellous_reactive as reactive;
 pub use shellous_ui as ui;
 pub use shellous_wayland as wayland;
 
+pub use shellous_compositor::{Compositor, Monitor, Window, Workspace, WorkspaceId};
 pub use shellous_reactive::{
     Binding, Effect, Memo, Observer, Owner, ReadSignal, Signal, batch, create_root, effect, memo, on_cleanup, signal,
     untrack,

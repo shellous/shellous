@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use calloop::{EventLoop, EventSource, LoopSignal, RegistrationToken};
+use shellous_compositor::Compositor;
 use shellous_gfx::{GfxError, Gpu, GpuOptions, GpuSurface, gl};
 use shellous_reactive::{Observer, ReadSignal, Signal, batch, signal};
 use shellous_ui::{Damage, Ui, View};
@@ -460,6 +461,8 @@ impl<D> State<D> {
 /// [`Frame::animate`].
 pub struct App<D: 'static> {
     event_loop: EventLoop<'static, State<D>>,
+    /// Set by the first [`App::compositor`] call.
+    compositor: Option<Compositor>,
     state: State<D>,
 }
 
@@ -488,7 +491,8 @@ impl<D: 'static> App<D> {
             redraws: Rc::default(),
             signal: event_loop.get_signal(),
         };
-        Ok(Self { event_loop, state: State { shell, data, on_event: None, on_draw: None, per_output: None } })
+        let state = State { shell, data, on_event: None, on_draw: None, per_output: None };
+        Ok(Self { event_loop, compositor: None, state })
     }
 
     /// Called for every Wayland event, after the shell handled its part
@@ -552,6 +556,33 @@ impl<D: 'static> App<D> {
                 batch(|| callback(event, meta, &mut state.shell, &mut state.data))
             })
             .map_err(|e| Error::Loop(e.error))
+    }
+
+    /// The running compositor's workspaces, outputs and focused window, as
+    /// signals that stay live while the app runs.
+    ///
+    /// The first call connects (Hyprland is built in) and adds the event
+    /// stream to the loop: it wakes the process only when the compositor
+    /// reports a change. Later calls return the same handle.
+    ///
+    /// ```no_run
+    /// # use shellous::{App, text};
+    /// let mut app = App::new(())?;
+    /// let wm = app.compositor()?;
+    /// let title = move || wm.active_window().with(|w| w.as_ref().map(|w| w.title.clone()).unwrap_or_default());
+    /// let _label = text(title);
+    /// # Ok::<(), shellous::Error>(())
+    /// ```
+    pub fn compositor(&mut self) -> Result<Compositor, Error> {
+        if let Some(compositor) = self.compositor {
+            return Ok(compositor);
+        }
+        let (compositor, source) = shellous_compositor::connect()?;
+        // The source batches its own signal writes.
+        self.event_loop.handle().insert_source(source, |(), (), _| {}).map_err(|e| Error::Loop(e.error))?;
+        tracing::info!(backend = compositor.backend_name(), "compositor services connected");
+        self.compositor = Some(compositor);
+        Ok(compositor)
     }
 
     pub fn shell(&mut self) -> &mut Shell {

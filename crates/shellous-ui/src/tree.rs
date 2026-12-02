@@ -832,10 +832,19 @@ impl Tree {
         }
         path.push(id);
         // Later children are drawn on top, so they are hit first.
+        let mut child_hit = false;
         for child in node.children.iter().rev() {
             if self.hit(*child, x, y, path) {
+                child_hit = true;
                 break;
             }
+        }
+        // A fragment (`show`, `each`) has no box of its own: it covers its
+        // parent, so it must not hide siblings drawn under it unless one of
+        // its children is actually hit.
+        if !child_hit && matches!(node.content, Content::Fragment) {
+            path.pop();
+            return false;
         }
         true
     }

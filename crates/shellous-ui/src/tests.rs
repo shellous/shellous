@@ -271,6 +271,44 @@ fn hover_enters_and_leaves_nested_nodes() {
     assert_eq!(*log.borrow(), vec![("row", true), ("box", true), ("box", false), ("row", false)]);
 }
 
+/// A `show`/`each` fragment drawn after a sibling covers it, but must not
+/// swallow clicks or hover when none of its own children is under the
+/// pointer (the bar's workspace pills sit under a `show` badge).
+#[test]
+fn fragments_do_not_hide_siblings_from_hits() {
+    let clicks = Rc::new(Cell::new(0));
+    let hovered = signal(false);
+    let badge = signal(false);
+    let c = clicks.clone();
+    let mut ui = Ui::new(
+        stack()
+            .child(
+                container()
+                    .size(30, 20)
+                    .on_click(move || c.set(c.get() + 1))
+                    .on_hover(move |h| hovered.set(h)),
+            )
+            .child(show(badge, || container().size(6, 6).on_click(|| {})))
+            .child(each(signal(Vec::<u32>::new()), |n| *n, |_| container())),
+    );
+    frame(&mut ui);
+    ui.pointer_move(15.0, 10.0);
+    assert!(hovered.get_untracked());
+    assert!(ui.pointer_button(0x110, true));
+    assert_eq!(clicks.get(), 1);
+
+    // With the badge shown, a click on it goes to the badge, elsewhere to
+    // the pill.
+    badge.set(true);
+    frame(&mut ui);
+    ui.pointer_move(2.0, 2.0);
+    assert!(ui.pointer_button(0x110, true));
+    assert_eq!(clicks.get(), 1);
+    ui.pointer_move(20.0, 15.0);
+    assert!(ui.pointer_button(0x110, true));
+    assert_eq!(clicks.get(), 2);
+}
+
 #[test]
 fn click_goes_to_topmost_handler() {
     let hits = Rc::new(Cell::new((0, 0)));
