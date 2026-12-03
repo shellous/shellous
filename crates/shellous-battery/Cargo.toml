@@ -1,0 +1,16 @@
+[package]
+name = "shellous-battery"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+shellous-reactive.workspace = true
+shellous-service.workspace  = true
+calloop.workspace           = true
+rustix.workspace            = true
+thiserror.workspace         = true
+tracing.workspace           = true
+
+[lints]
+workspace = true

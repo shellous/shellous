@@ -13,13 +13,15 @@
 //! - **Clock** showing `HH:MM`, in the centre. A timer fires on each minute
 //!   boundary and sets a signal, so only the clock's text is laid out and
 //!   redrawn.
-//! - **Dot** on the right: hovering recolors it and bounces its corners.
+//! - **Battery** on the right: a gauge and the charge, from the battery
+//!   service (sysfs and kernel uevents). Hidden without a battery.
 //!
 //! Values say themselves how they animate (`.spring()`, `.animate(...)`).
 //! Each change updates only the props bound to it, and only the changed
 //! pixels are sent to the compositor. With nothing happening, the process
-//! sleeps: compositor events, the minute timer and pointer input are the
-//! only wakeups.
+//! sleeps: compositor events, kernel power-supply events, the minute timer,
+//! the battery recheck (once a minute) and pointer input are the only
+//! wakeups.
 
 use std::error::Error;
 use std::time::Duration;
@@ -27,9 +29,9 @@ use std::time::Duration;
 use chrono::{Local, Timelike};
 use shellous::calloop::timer::{TimeoutAction, Timer};
 use shellous::{
-    Align, Animate, App, Compositor, Corner, Corners, Element, Font, Layer, LayerAnchor, LayerConfig, Memo,
-    OutputInfo, ReadSignal, Rgba, Signal, Size, View, Workspace, WorkspaceId, column, container, each, fillet,
-    memo, motion, row, set_default_font, show, signal, stack, text,
+    Align, Animate, App, Battery, BatteryService, BatteryStatus, Compositor, CompositorService, Corner, Corners,
+    Element, Font, Layer, LayerAnchor, LayerConfig, Memo, OutputInfo, ReadSignal, Rgba, Signal, Size, View, Workspace, WorkspaceId,
+    animated, column, container, each, fillet, memo, motion, pct, row, set_default_font, show, signal, stack, text,
 };
 
 const BAR_HEIGHT: u32 = 32;
@@ -44,6 +46,7 @@ const TEXT: Rgba = Rgba::hex(0xcdd6f4ff);
 const SUBTEXT: Rgba = Rgba::hex(0xa6adc8ff);
 const ACCENT: Rgba = Rgba::hex(0x89b4faff);
 const RED: Rgba = Rgba::hex(0xf38ba8ff);
+const GREEN: Rgba = Rgba::hex(0xa6e3a1ff);
 
 /// The bar's font, built into the binary: no file lookup at startup, and the
 /// font is exactly the one picked here. A small font with only the scripts
@@ -51,14 +54,19 @@ const RED: Rgba = Rgba::hex(0xf38ba8ff);
 static FONT: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Satoshi_Complete/Fonts/OTF/Satoshi-Regular.otf"));
 
 /// One bar. Signals and memos created here belong to this bar and are
-/// disposed with it; `clock` and `wm` are shared by all bars.
+/// disposed with it; `clock`, `wm` and `power` are shared by all bars.
 ///
 /// The surface itself is transparent: three dark panels hang from the
 /// screen's top edge (left, centre, right), each with round bottom corners
 /// and fillets curving its sides into the top edge. The surface is `R`
 /// taller than the space it reserves, for the fillets rounding the screen's
 /// top corners.
-fn bar(output: ReadSignal<OutputInfo>, clock: Signal<String>, wm: Option<Compositor>) -> impl View {
+fn bar(
+    output: ReadSignal<OutputInfo>,
+    clock: Signal<String>,
+    wm: Option<Compositor>,
+    power: Option<Battery>,
+) -> impl View {
     let output = output.with_untracked(|o| o.name.clone().unwrap_or_default());
 
     stack()
@@ -93,7 +101,11 @@ fn bar(output: ReadSignal<OutputInfo>, clock: Signal<String>, wm: Option<Composi
                     row()
                         .align(Align::Start)
                         .child(fillet(Corner::TopRight).size(R, R).background(BASE))
-                        .child(panel(Corners { bottom_left: R, ..Corners::ZERO }).children(wm.map(title))),
+                        .child(
+                            panel(Corners { bottom_left: R, ..Corners::ZERO })
+                                .children(wm.map(title))
+                                .children(power.map(battery)),
+                        ),
                 )
                 .child(fillet(Corner::TopRight).size(R, R).background(BASE)),
         )
@@ -102,6 +114,46 @@ fn bar(output: ReadSignal<OutputInfo>, clock: Signal<String>, wm: Option<Composi
 /// A dark panel as tall as the bar, its children in a centered row.
 fn panel(radius: Corners) -> Element {
     row().height(BAR_HEIGHT).padding((10, 0)).gap(8).align(Align::Center).background(BASE).radius(radius)
+}
+
+/// The battery: a small gauge and the charge in percent, green while
+/// charging, red when low on battery. Nothing on machines without one.
+fn battery(battery: Battery) -> impl View {
+    let (percent, status) = (battery.percent(), battery.status());
+    // Only crossing a threshold or a status change recolors.
+    let color = memo(move || match status.get() {
+        BatteryStatus::Charging | BatteryStatus::Full => GREEN,
+        _ if percent.get() <= 15 => RED,
+        _ => TEXT,
+    });
+    let gauge = move || {
+        let color = animated(move || color.get(), motion::NORMAL);
+        row()
+            .gap(1)
+            .align(Align::Center)
+            .child(
+                row()
+                    .size(22, 12)
+                    .padding(2)
+                    .radius(3)
+                    .border(1.5, color)
+                    .child(
+                        container()
+                            .width(move || pct(f32::from(percent.get())))
+                            .radius(1)
+                            .background(color),
+                    ),
+            )
+            // The terminal nub.
+            .child(container().size(2, 5).radius(1).background(color))
+    };
+    show(battery.present(), move || {
+        row()
+            .gap(6)
+            .align(Align::Center)
+            .child(gauge())
+            .child(text(move || format!("{}%", percent.get())).font_size(12).color(SUBTEXT))
+    })
 }
 
 /// The workspaces on `output`, as pills.
@@ -176,12 +228,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     let clock = signal(now);
 
     let mut app = App::new(())?;
-    // Workspaces and the window title need compositor services; without
-    // them the bar shows just the clock.
-    let wm = app
-        .compositor()
-        .inspect_err(|error| tracing::warn!(%error, "no compositor services"))
-        .ok();
+    // Workspaces and the window title need the compositor service; without
+    // it the bar shows the clock and battery only.
+    let wm = app.service(CompositorService).inspect_err(|error| tracing::warn!(%error, "no compositor")).ok();
+    let power = app.service(BatteryService::default()).inspect_err(|error| tracing::warn!(%error, "no battery")).ok();
 
     let app = app.per_output(
         |output| {
@@ -195,7 +245,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .size(Size::new(0, BAR_HEIGHT + R as u32))
                 .exclusive_zone(BAR_HEIGHT as i32)
         },
-        move |output| bar(output, clock, wm),
+        move |output| bar(output, clock, wm, power),
     );
 
     // Wakes once a minute, on the minute: no polling.

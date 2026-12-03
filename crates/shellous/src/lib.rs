@@ -48,12 +48,18 @@ pub use error::{BoxError, Error};
 
 pub use calloop;
 pub use shellous_compositor as compositor;
+#[cfg(feature = "battery")]
+pub use shellous_battery as battery;
+pub use shellous_service as service;
 pub use shellous_gfx as gfx;
 pub use shellous_reactive as reactive;
 pub use shellous_ui as ui;
 pub use shellous_wayland as wayland;
 
-pub use shellous_compositor::{Compositor, Monitor, Window, Workspace, WorkspaceId};
+#[cfg(feature = "battery")]
+pub use shellous_battery::{Battery, BatteryService, Status as BatteryStatus};
+pub use shellous_compositor::{Compositor, CompositorService, Monitor, Window, Workspace, WorkspaceId};
+pub use shellous_service::Service;
 pub use shellous_reactive::{
     Binding, Effect, Memo, Observer, Owner, ReadSignal, Signal, batch, create_root, effect, memo, on_cleanup, signal,
     untrack,

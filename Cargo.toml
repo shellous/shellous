@@ -15,9 +15,13 @@ shellous-reactive = { path = "crates/shellous-reactive" }
 shellous-ui      = { path = "crates/shellous-ui" }
 shellous-text    = { path = "crates/shellous-text" }
 shellous-compositor = { path = "crates/shellous-compositor" }
+shellous-service    = { path = "crates/shellous-service" }
+shellous-battery    = { path = "crates/shellous-battery" }
 
 # event loop
 calloop = "0.14.5"
+# kernel uevents (netlink) for the battery service
+rustix  = { version = "1.1.6", default-features = false, features = ["std", "net"] }
 
 # wayland
 wayland-client        = "0.31.15"

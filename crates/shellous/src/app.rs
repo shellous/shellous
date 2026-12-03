@@ -1,13 +1,14 @@
 //! The shell runner: event loop + Wayland + GPU + reactive redraws.
 
+use std::any::{Any, TypeId};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use calloop::{EventLoop, EventSource, LoopSignal, RegistrationToken};
-use shellous_compositor::Compositor;
 use shellous_gfx::{GfxError, Gpu, GpuOptions, GpuSurface, gl};
 use shellous_reactive::{Observer, ReadSignal, Signal, batch, signal};
+use shellous_service::Service;
 use shellous_ui::{Damage, Ui, View};
 use shellous_wayland::{
     LayerConfigBuilder, OutputId, OutputInfo, Rect, Rgba, Size, SurfaceConfig, SurfaceId, Wayland, WaylandEvent,
@@ -475,8 +476,8 @@ impl<D> State<D> {
 /// [`Frame::animate`].
 pub struct App<D: 'static> {
     event_loop: EventLoop<'static, State<D>>,
-    /// Set by the first [`App::compositor`] call.
-    compositor: Option<Compositor>,
+    /// Handles of started services, by service type.
+    services: HashMap<TypeId, Box<dyn Any>>,
     state: State<D>,
 }
 
@@ -506,7 +507,7 @@ impl<D: 'static> App<D> {
             signal: event_loop.get_signal(),
         };
         let state = State { shell, data, on_event: None, on_draw: None, per_output: None };
-        Ok(Self { event_loop, compositor: None, state })
+        Ok(Self { event_loop, services: HashMap::new(), state })
     }
 
     /// Called for every Wayland event, after the shell handled its part
@@ -572,31 +573,34 @@ impl<D: 'static> App<D> {
             .map_err(|e| Error::Loop(e.error))
     }
 
-    /// The running compositor's workspaces, outputs and focused window, as
-    /// signals that stay live while the app runs.
+    /// Starts a service and returns its handle: signals that stay live while
+    /// the app runs, plus the service's requests.
     ///
-    /// The first call connects (Hyprland is built in) and adds the event
-    /// stream to the loop: it wakes the process only when the compositor
-    /// reports a change. Later calls return the same handle.
+    /// The service reads its current state now, so views built afterwards
+    /// show real values on the first frame, and adds its event sources to
+    /// the loop. Each service type starts once: later calls return the same
+    /// handle and ignore the new value's settings.
     ///
     /// ```no_run
-    /// # use shellous::{App, text};
+    /// # use shellous::{App, BatteryService, CompositorService, text};
     /// let mut app = App::new(())?;
-    /// let wm = app.compositor()?;
+    /// let wm = app.service(CompositorService)?;
+    /// let battery = app.service(BatteryService::default())?;
     /// let title = move || wm.active_window().with(|w| w.as_ref().map(|w| w.title.clone()).unwrap_or_default());
     /// let _label = text(title);
+    /// let _level = text(move || format!("{}%", battery.percent().get()));
     /// # Ok::<(), shellous::Error>(())
     /// ```
-    pub fn compositor(&mut self) -> Result<Compositor, Error> {
-        if let Some(compositor) = self.compositor {
-            return Ok(compositor);
+    pub fn service<S: Service>(&mut self, service: S) -> Result<S::Handle, Error> {
+        let id = TypeId::of::<S>();
+        if let Some(handle) = self.services.get(&id).and_then(|h| h.downcast_ref::<S::Handle>()) {
+            return Ok(handle.clone());
         }
-        let (compositor, source) = shellous_compositor::connect()?;
-        // The source batches its own signal writes.
-        self.event_loop.handle().insert_source(source, |(), (), _| {}).map_err(|e| Error::Loop(e.error))?;
-        tracing::info!(backend = compositor.backend_name(), "compositor services connected");
-        self.compositor = Some(compositor);
-        Ok(compositor)
+        let handle = service
+            .start(&self.event_loop.handle())
+            .map_err(|e| Error::Service { name: S::NAME, source: Box::new(e) })?;
+        self.services.insert(id, Box::new(handle.clone()));
+        Ok(handle)
     }
 
     pub fn shell(&mut self) -> &mut Shell {

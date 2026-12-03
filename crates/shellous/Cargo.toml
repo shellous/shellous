@@ -5,9 +5,11 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-default = ["logging"]
+default = ["logging", "battery"]
 # Ready-made log output (`shellous::logging::init`). Turn off to install your own subscriber.
 logging = ["dep:tracing-subscriber"]
+# Battery service (`BatteryService`): sysfs + kernel uevents.
+battery = ["dep:shellous-battery"]
 
 [dependencies]
 shellous-wayland.workspace   = true
@@ -15,6 +17,8 @@ shellous-gfx.workspace       = true
 shellous-reactive.workspace  = true
 shellous-ui.workspace        = true
 shellous-compositor.workspace = true
+shellous-service.workspace   = true
+shellous-battery             = { workspace = true, optional = true }
 calloop.workspace            = true
 slotmap.workspace            = true
 thiserror.workspace          = true

@@ -3,7 +3,7 @@
 //!
 //! [`Compositor`] holds the state and is the same for every compositor. A
 //! backend fills it through a [`Store`] and carries out requests through the
-//! [`Backend`] trait. [`connect`] picks the backend for the running
+//! [`Backend`] trait. [`CompositorService`] picks the backend for the running
 //! compositor; Hyprland is built in.
 //!
 //! The backend's event source runs in the shell's calloop loop: it wakes only
@@ -12,9 +12,11 @@
 //!
 //! ```no_run
 //! # use calloop::EventLoop;
-//! let (compositor, source) = shellous_compositor::connect()?;
+//! use shellous_compositor::CompositorService;
+//! use shellous_service::Service;
+//!
 //! # let event_loop: EventLoop<()> = EventLoop::try_new().unwrap();
-//! event_loop.handle().insert_source(source, |(), (), _| {}).unwrap();
+//! let compositor = CompositorService::default().start(&event_loop.handle())?;
 //! let active = compositor.active_workspace();
 //! # Ok::<(), shellous_compositor::CompositorError>(())
 //! ```
@@ -24,7 +26,8 @@ mod state;
 #[cfg(feature = "hyprland")]
 pub mod hyprland;
 
-use calloop::{EventSource, Poll, PostAction, Readiness, Token, TokenFactory};
+use calloop::{EventSource, LoopHandle, Poll, PostAction, Readiness, Token, TokenFactory};
+use shellous_service::Service;
 use thiserror::Error;
 
 pub use state::{Backend, Compositor, Monitor, Store, Window, Workspace, WorkspaceId};
@@ -46,6 +49,9 @@ pub enum CompositorError {
 
     #[error("compositor refused the request: {0}")]
     Dispatch(String),
+
+    #[error("event loop: {0}")]
+    Loop(calloop::Error),
 }
 
 const BACKENDS: &[&str] = &[
@@ -53,10 +59,33 @@ const BACKENDS: &[&str] = &[
     "hyprland",
 ];
 
-/// Connects to the running compositor with the matching built-in backend.
-/// Insert the source into the event loop to keep the state live; without it
-/// the state is a snapshot.
-pub fn connect() -> Result<(Compositor, CompositorSource), CompositorError> {
+/// The compositor service: connects to the running compositor with the
+/// matching built-in backend and keeps a [`Compositor`] live from its event
+/// stream.
+///
+/// The first state is fetched synchronously by [`Service::start`]; after
+/// that the event socket wakes the loop only when the compositor reports a
+/// change.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CompositorService;
+
+impl Service for CompositorService {
+    type Handle = Compositor;
+    type Error = CompositorError;
+
+    const NAME: &'static str = "compositor";
+
+    fn start<D: 'static>(self, handle: &LoopHandle<'static, D>) -> Result<Compositor, CompositorError> {
+        let (compositor, source) = connect()?;
+        // The source batches its own signal writes.
+        handle.insert_source(source, |(), (), _| {}).map_err(|e| CompositorError::Loop(e.error))?;
+        tracing::info!(backend = compositor.backend_name(), "compositor service started");
+        Ok(compositor)
+    }
+}
+
+/// The running compositor's backend: its state and its event source.
+fn connect() -> Result<(Compositor, CompositorSource), CompositorError> {
     #[cfg(feature = "hyprland")]
     if hyprland::detected() {
         let (compositor, source) = hyprland::connect()?;
@@ -66,7 +95,7 @@ pub fn connect() -> Result<(Compositor, CompositorSource), CompositorError> {
 }
 
 /// The event source of whichever backend [`connect`] chose.
-pub struct CompositorSource(Inner);
+struct CompositorSource(Inner);
 
 enum Inner {
     #[cfg(feature = "hyprland")]

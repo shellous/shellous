@@ -76,7 +76,7 @@ impl fmt::Debug for Compositor {
 impl Compositor {
     /// Creates the state for `backend`. The backend keeps the [`Store`] and
     /// writes updates through it. For custom backends; built-in ones come
-    /// from [`connect`](crate::connect).
+    /// from [`CompositorService`](crate::CompositorService).
     pub fn new(backend: impl Backend + 'static) -> (Self, Store) {
         let backend: Rc<dyn Backend> = Rc::new(backend);
         // Not owned by whatever scope is current: the state lives as long as

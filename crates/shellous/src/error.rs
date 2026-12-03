@@ -12,8 +12,9 @@ pub enum Error {
     #[error("event loop: {0}")]
     Loop(#[from] calloop::Error),
 
-    #[error(transparent)]
-    Compositor(#[from] shellous_compositor::CompositorError),
+    /// A service could not start (see [`App::service`](crate::App::service)).
+    #[error("{name} service: {source}")]
+    Service { name: &'static str, source: BoxError },
 
     #[error("surface {0:?} does not exist")]
     SurfaceNotFound(shellous_wayland::SurfaceId),

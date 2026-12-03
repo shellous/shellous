@@ -464,15 +464,29 @@ version = "0.1.0"
 dependencies = [
  "calloop",
  "chrono",
+ "shellous-battery",
  "shellous-compositor",
  "shellous-gfx",
  "shellous-reactive",
+ "shellous-service",
  "shellous-ui",
  "shellous-wayland",
  "slotmap",
  "thiserror",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "shellous-battery"
+version = "0.1.0"
+dependencies = [
+ "calloop",
+ "rustix",
+ "shellous-reactive",
+ "shellous-service",
+ "thiserror",
+ "tracing",
 ]
 
 [[package]]
@@ -483,6 +497,7 @@ dependencies = [
  "serde",
  "serde_json",
  "shellous-reactive",
+ "shellous-service",
  "thiserror",
  "tracing",
 ]
@@ -505,6 +520,13 @@ name = "shellous-reactive"
 version = "0.1.0"
 dependencies = [
  "slotmap",
+]
+
+[[package]]
+name = "shellous-service"
+version = "0.1.0"
+dependencies = [
+ "calloop",
 ]
 
 [[package]]
