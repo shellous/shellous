@@ -1,18 +1,15 @@
-use wayland_client::{Proxy, QueueHandle, delegate_noop};
+//! The compositor's singleton globals, bound once at startup, and the
+//! events of those that send any.
+
 use wayland_client::globals::GlobalList;
 use wayland_client::protocol::wl_compositor::WlCompositor;
-use wayland_protocols::wp::{
-    cursor_shape::v1::client::{
-        wp_cursor_shape_device_v1::WpCursorShapeDeviceV1,
-        wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
-    },
-    fractional_scale::v1::client::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
-    viewporter::client::wp_viewporter::WpViewporter
-};
-use wayland_protocols::xdg::{
-    activation::v1::client::xdg_activation_v1::XdgActivationV1,
-    shell::client::xdg_wm_base::XdgWmBase
-};
+use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, delegate_noop};
+use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::WpCursorShapeDeviceV1;
+use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_manager_v1::WpCursorShapeManagerV1;
+use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1;
+use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
+use wayland_protocols::xdg::activation::v1::client::xdg_activation_v1::XdgActivationV1;
+use wayland_protocols::xdg::shell::client::xdg_wm_base::{self, XdgWmBase};
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::ZwlrLayerShellV1;
 
 use crate::error::WaylandError;
@@ -86,6 +83,22 @@ impl Globals {
     }
 }
 
+impl Dispatch<XdgWmBase, ()> for WaylandState {
+    fn event(
+        _state: &mut Self,
+        wm_base: &XdgWmBase,
+        event: xdg_wm_base::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        if let xdg_wm_base::Event::Ping { serial } = event {
+            wm_base.pong(serial);
+        }
+    }
+}
+
+delegate_noop!(WaylandState: ZwlrLayerShellV1);
 delegate_noop!(WaylandState: WpViewporter);
 delegate_noop!(WaylandState: WpFractionalScaleManagerV1);
 delegate_noop!(WaylandState: XdgActivationV1);

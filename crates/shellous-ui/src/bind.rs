@@ -45,8 +45,7 @@ macro_rules! numbers_convert {
 
         impl Convert<Insets> for $ty {
             fn convert(self) -> Insets {
-                let v = self as f32;
-                Insets { left: v, right: v, top: v, bottom: v }
+                Insets::all(self as f32)
             }
         }
     )*};
@@ -64,7 +63,7 @@ macro_rules! to_f32 {
     )*};
 }
 
-to_f32!(f64, i32, u32);
+to_f32!(f64, i32, u32, u8, u16, i16);
 
 impl Convert<String> for &'static str {
     fn convert(self) -> String {
@@ -75,27 +74,21 @@ impl Convert<String> for &'static str {
 /// `(horizontal, vertical)` padding.
 impl<A: Convert<f32>, B: Convert<f32>> Convert<Insets> for (A, B) {
     fn convert(self) -> Insets {
-        let (x, y) = (self.0.convert(), self.1.convert());
-        Insets { left: x, right: x, top: y, bottom: y }
+        Insets::symmetric(self.0.convert(), self.1.convert())
     }
 }
 
 /// `(left, top, right, bottom)` padding.
 impl<A: Convert<f32>, B: Convert<f32>, C: Convert<f32>, D: Convert<f32>> Convert<Insets> for (A, B, C, D) {
     fn convert(self) -> Insets {
-        Insets { left: self.0.convert(), top: self.1.convert(), right: self.2.convert(), bottom: self.3.convert() }
+        Insets::new(self.0.convert(), self.1.convert(), self.2.convert(), self.3.convert())
     }
 }
 
 /// `(top_left, top_right, bottom_right, bottom_left)` corner radii.
 impl<A: Convert<f32>, B: Convert<f32>, C: Convert<f32>, D: Convert<f32>> Convert<Corners> for (A, B, C, D) {
     fn convert(self) -> Corners {
-        Corners {
-            top_left: self.0.convert(),
-            top_right: self.1.convert(),
-            bottom_right: self.2.convert(),
-            bottom_left: self.3.convert(),
-        }
+        Corners::new(self.0.convert(), self.1.convert(), self.2.convert(), self.3.convert())
     }
 }
 

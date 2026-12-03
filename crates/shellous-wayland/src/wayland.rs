@@ -1,17 +1,22 @@
-use std::io::ErrorKind;
+//! [`Wayland`], the crate's entry point: the connection, its event queue
+//! and the requests a shell makes.
 
+use std::io::ErrorKind;
+use std::ptr::NonNull;
+
+use raw_window_handle::{DisplayHandle, HandleError, HasDisplayHandle, RawDisplayHandle, WaylandDisplayHandle};
 use shellous_types::Rect;
 use wayland_client::backend::WaylandError as BackendError;
 use wayland_client::globals::registry_queue_init;
 use wayland_client::{Connection, EventQueue};
 
+use crate::config::SurfaceConfig;
+use crate::error::WaylandError;
 use crate::event::WaylandEvent;
 use crate::output::{OutputId, OutputInfo};
 use crate::source::WaylandSource;
-use crate::{Surface, SurfaceConfig};
 use crate::state::{RegionKind, WaylandState};
-use crate::surface::SurfaceId;
-use crate::error::WaylandError;
+use crate::surface::{Surface, SurfaceId};
 
 /// Connection to the compositor plus all protocol state.
 ///
@@ -147,5 +152,17 @@ impl Wayland {
     /// Outputs that have sent their initial info.
     pub fn outputs(&self) -> impl Iterator<Item = (OutputId, &OutputInfo)> {
         self.state.outputs().iter()
+    }
+}
+
+/// So renderers (EGL, Vulkan) can use the connection.
+impl HasDisplayHandle for Wayland {
+    fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
+        let ptr = NonNull::new(self.connection().backend().display_ptr().cast())
+            .ok_or(HandleError::Unavailable)?;
+        let raw = RawDisplayHandle::Wayland(WaylandDisplayHandle::new(ptr));
+        // SAFETY: `self` owns the connection, so the wl_display stays valid
+        // for as long as the returned handle borrows `self`.
+        Ok(unsafe { DisplayHandle::borrow_raw(raw) })
     }
 }

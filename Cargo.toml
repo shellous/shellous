@@ -8,12 +8,12 @@ edition = "2024"
 license = "Apache-2.0"
 
 [workspace.dependencies]
-shellous-wayland = { path = "crates/shellous-wayland" }
-shellous-gfx     = { path = "crates/shellous-gfx" }
-shellous-types   = { path = "crates/shellous-types" }
-shellous-reactive = { path = "crates/shellous-reactive" }
-shellous-ui      = { path = "crates/shellous-ui" }
-shellous-text    = { path = "crates/shellous-text" }
+shellous-wayland    = { path = "crates/shellous-wayland" }
+shellous-gfx        = { path = "crates/shellous-gfx" }
+shellous-types      = { path = "crates/shellous-types" }
+shellous-reactive   = { path = "crates/shellous-reactive" }
+shellous-ui         = { path = "crates/shellous-ui" }
+shellous-text       = { path = "crates/shellous-text" }
 shellous-compositor = { path = "crates/shellous-compositor" }
 shellous-service    = { path = "crates/shellous-service" }
 shellous-battery    = { path = "crates/shellous-battery" }

@@ -2,7 +2,7 @@
 //!
 //! Three layers:
 //! - **views** describe the UI with builders ([`row`], [`column`],
-//!   [`stack`], [`container`], [`spacer`], [`text`], and the dynamic
+//!   [`zstack`], [`rect`], [`fillet`], [`spacer`], [`text`], and the dynamic
 //!   [`show`], [`either`], [`each`]). They run once and are consumed;
 //! - **nodes** are the retained tree the views build. Props are stored as
 //!   plain values and updated in place;
@@ -22,7 +22,7 @@
 //! - layout (`width`, `padding`, `gap`, text content/size, structure):
 //!   re-measure along the path to the root, then rebuild the display list.
 //!
-//! Layout is a small flexbox-like engine: rows, columns and stacks with
+//! Layout is a small flexbox-like engine: rows, columns and z-stacks (overlapping children) with
 //! fixed, fill, fraction and fit-to-content sizes, padding, gap, align and
 //! justify. Damage is computed per node, so the compositor only
 //! recomposites what changed.
@@ -45,7 +45,7 @@ pub use style::{Align, AlignSelf, Corners, Insets, Justify, Length, fill, pct};
 pub use tree::{Damage, NodeId, UiStats};
 pub use ui::Ui;
 pub use view::{
-    BuildCx, Dynamic, Element, View, column, container, each, either, fillet, rect, row, show, spacer, stack, text,
+    BuildCx, Dynamic, Element, View, column, each, either, fillet, rect, row, show, spacer, text, zstack,
 };
 
 #[cfg(test)]

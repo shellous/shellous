@@ -1,29 +1,28 @@
-mod registry;
-mod surfaces;
+//! [`WaylandState`], the dispatch target of every protocol object: globals,
+//! surfaces, outputs, seats and the queue of events for the app. Also the
+//! registry (seats and outputs coming and going) and frame callbacks.
 
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
 use shellous_types::Rect;
-use wayland_client::globals::GlobalList;
-use wayland_client::protocol::{
-    wl_callback::{self, WlCallback},
-    wl_compositor::WlCompositor,
-    wl_output::WlOutput,
-    wl_region::WlRegion,
-    wl_registry::WlRegistry,
-    wl_seat::WlSeat,
-};
+use wayland_client::globals::{GlobalList, GlobalListContents};
+use wayland_client::protocol::wl_callback::{self, WlCallback};
+use wayland_client::protocol::wl_compositor::WlCompositor;
+use wayland_client::protocol::wl_output::WlOutput;
+use wayland_client::protocol::wl_region::WlRegion;
+use wayland_client::protocol::wl_registry::{self, WlRegistry};
+use wayland_client::protocol::wl_seat::WlSeat;
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, delegate_noop};
 
-use crate::{Surface, SurfaceConfig, SurfaceId};
+use crate::config::SurfaceConfig;
 use crate::error::WaylandError;
 use crate::event::WaylandEvent;
 use crate::globals::Globals;
-use crate::input::{Seat, SeatId, SeatManager};
 use crate::output::{OutputId, OutputManager};
-use crate::surface::{Configure, Ctx, SurfaceManager};
+use crate::seat::{Seat, SeatId, SeatManager};
+use crate::surface::{Configure, Ctx, Surface, SurfaceId, SurfaceManager};
 
 pub(crate) struct WaylandState {
     queue_handle: QueueHandle<Self>,
@@ -276,6 +275,28 @@ impl Dispatch<WlCallback, SurfaceId> for WaylandState {
         let Some(surface) = state.surfaces.get_mut(*id) else { return };
         surface.set_frame_pending(false);
         state.push_event(WaylandEvent::SurfaceFrameReady { id: *id, time });
+    }
+}
+
+impl Dispatch<WlRegistry, GlobalListContents> for WaylandState {
+    fn event(
+        state: &mut Self,
+        registry: &WlRegistry,
+        event: wl_registry::Event,
+        _udata: &GlobalListContents,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_registry::Event::Global { name, interface, version } => {
+                state.bind_global(registry, name, &interface, version);
+            }
+
+            wl_registry::Event::GlobalRemove { name } => state.remove_global(name),
+
+            // `wl_registry::Event` is non-exhaustive.
+            _ => {}
+        }
     }
 }
 

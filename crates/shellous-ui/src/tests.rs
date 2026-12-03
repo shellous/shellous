@@ -111,9 +111,9 @@ fn row_lays_out_children_with_padding_gap_and_spacer() {
             .padding(4)
             .gap(8)
             .background(BLUE)
-            .child(container().width(24).background(RED))
+            .child(rect().width(24).background(RED))
             .child(spacer())
-            .child(container().width(pct(10.0)).background(RED)),
+            .child(rect().width(pct(10.0)).background(RED)),
     );
     let r = rects(&mut ui, 1.0);
     assert_eq!(r[0], [0.0, 0.0, 200.0, 32.0], "root fills the surface");
@@ -123,13 +123,13 @@ fn row_lays_out_children_with_padding_gap_and_spacer() {
 
 #[test]
 fn padding_takes_tuples() {
-    let mut ui = Ui::new(row().padding((10, 2)).child(container().width(5).background(RED)));
+    let mut ui = Ui::new(row().padding((10, 2)).child(rect().width(5).background(RED)));
     assert_eq!(rects(&mut ui, 1.0)[0], [10.0, 2.0, 5.0, 28.0]);
 }
 
 #[test]
 fn quads_scale_and_snap_to_pixels() {
-    let mut ui = Ui::new(row().child(container().size(10.5, 10).background(RED)));
+    let mut ui = Ui::new(row().child(rect().size(10.5, 10).background(RED)));
     // 10.5 * 1.5 = 15.75, snapped to 16.
     assert_eq!(rects(&mut ui, 1.5)[0], [0.0, 0.0, 16.0, 15.0]);
 }
@@ -146,7 +146,7 @@ fn first_frame_is_full_then_nothing() {
 fn paint_change_patches_in_place_and_damages_only_that_node() {
     let color = signal(RED);
     let mut ui = Ui::new(
-        row().child(container().width(20).background(BLUE)).child(container().width(20).background(color)),
+        row().child(rect().width(20).background(BLUE)).child(rect().width(20).background(color)),
     );
     frame(&mut ui);
     let before = ui.stats();
@@ -176,7 +176,7 @@ fn setting_equal_value_does_nothing() {
 fn layout_change_relayouts_and_moves_siblings() {
     let width = signal(20u32);
     let mut ui = Ui::new(
-        row().child(container().width(width).background(RED)).child(container().width(20).background(BLUE)),
+        row().child(rect().width(width).background(RED)).child(rect().width(20).background(BLUE)),
     );
     frame(&mut ui);
     let layouts = ui.stats().layouts;
@@ -190,7 +190,7 @@ fn layout_change_relayouts_and_moves_siblings() {
 fn translate_moves_subtree_by_patching() {
     let dx = signal(0.0f32);
     let mut ui = Ui::new(row().child(
-        container().translate_x(dx).width(20).background(RED).child(container().size(5, 5).background(BLUE)),
+        rect().translate_x(dx).width(20).background(RED).child(rect().size(5, 5).background(BLUE)),
     ));
     frame(&mut ui);
     let before = ui.stats();
@@ -202,7 +202,7 @@ fn translate_moves_subtree_by_patching() {
 
 #[test]
 fn opacity_multiplies_down_the_tree() {
-    let mut ui = Ui::new(row().opacity(0.5).child(container().width(10).opacity(0.5).background(Rgba::WHITE)));
+    let mut ui = Ui::new(row().opacity(0.5).child(rect().width(10).opacity(0.5).background(Rgba::WHITE)));
     assert_eq!(ui.paint(BAR, 1.0, |q, _, _| q[0].color[3]), 0.25);
 }
 
@@ -211,8 +211,8 @@ fn change_in_one_subtree_leaves_the_other_alone() {
     let width = signal(10u32);
     let mut ui = Ui::new(
         row()
-            .child(row().child(container().width(width)).child(container().width(5)).child(container().width(5)))
-            .child(row().child(container().width(5)).child(container().width(5)).child(container().width(5))),
+            .child(row().child(rect().width(width)).child(rect().width(5)).child(rect().width(5)))
+            .child(row().child(rect().width(5)).child(rect().width(5)).child(rect().width(5))),
     );
     frame(&mut ui);
     let before = ui.stats();
@@ -227,12 +227,12 @@ fn change_in_one_subtree_leaves_the_other_alone() {
 }
 
 #[test]
-fn stack_overlays_children() {
+fn zstack_overlays_children() {
     let mut ui = Ui::new(
-        stack()
+        zstack()
             .align(Align::Center)
-            .child(container().size(40, 20).background(BLUE))
-            .child(container().size(10, 10).background(RED)),
+            .child(rect().size(40, 20).background(BLUE))
+            .child(rect().size(10, 10).background(RED)),
     );
     let r = rects(&mut ui, 1.0);
     assert_eq!(r[0], [80.0, 6.0, 40.0, 20.0]);
@@ -241,7 +241,7 @@ fn stack_overlays_children() {
 
 #[test]
 fn grow_follows_parent_main_axis() {
-    let mut ui = Ui::new(column().child(container().height(4).background(RED)).child(spacer().background(BLUE)));
+    let mut ui = Ui::new(column().child(rect().height(4).background(RED)).child(spacer().background(BLUE)));
     assert_eq!(rects(&mut ui, 1.0)[1], [0.0, 4.0, 200.0, 28.0], "spacer fills the column's height");
 }
 
@@ -267,34 +267,34 @@ fn corner_radii_reach_the_quad_scaled() {
 #[test]
 fn fillet_paints_one_corner_piece() {
     let mut ui = Ui::new(
-        stack()
+        zstack()
             .align(Align::Start)
-            .child(fillet(Corner::TopRight).size(10, 10).background(RED).align_self((Align::End, Align::Start))),
+            .child(fillet(Corner::TopRight, 10).background(RED).align_self((Align::End, Align::Start))),
     );
     let q = ui.paint(BAR, 1.5, |q, _, _| q[0]);
     assert_eq!(q.kind, Quad::FILLET);
     assert_eq!(q.data[0], 1.0, "top-right");
     assert_eq!(q.rect, [285.0, 0.0, 15.0, 15.0], "placed by align_self, snapped to buffer pixels");
-    assert!(!Ui::new(fillet(Corner::TopLeft).background(RED)).is_opaque());
+    assert!(!Ui::new(fillet(Corner::TopLeft, 10).background(RED)).is_opaque());
 }
 
 #[test]
 fn input_region_covers_painted_and_interactive_nodes() {
     let wide = signal(false);
     let mut ui = Ui::new(
-        stack()
+        zstack()
             .align(Align::Start)
             // Painted, with a painted child inside it: one rect.
             .child(
                 row()
                     .size(move || if wide.get() { 60 } else { 40 }, 20)
                     .background(RED)
-                    .child(container().size(10, 10).background(BLUE)),
+                    .child(rect().size(10, 10).background(BLUE)),
             )
             // Transparent but clickable.
-            .child(container().size(10, 10).align_self((Align::End, Align::Start)).on_click(|| {}))
+            .child(rect().size(10, 10).align_self((Align::End, Align::Start)).on_click(|| {}))
             // Transparent, no handlers: not part of the region.
-            .child(container().size(30, 30).align_self((Align::Center, Align::End))),
+            .child(rect().size(30, 30).align_self((Align::Center, Align::End))),
     );
     ui.paint(BAR, 1.0, |_, _, _| ());
     let region = ui.input_region_changed().map(<[Rect]>::to_vec);
@@ -306,7 +306,7 @@ fn input_region_covers_painted_and_interactive_nodes() {
     assert_eq!(ui.input_region_changed().map(|r| r[0]), Some(Rect::new(0, 0, 60, 20)), "follows layout");
 
     // A view that paints nothing is click-through, said once.
-    let mut empty = Ui::new(stack());
+    let mut empty = Ui::new(zstack());
     empty.paint(BAR, 1.0, |_, _, _| ());
     assert_eq!(empty.input_region_changed(), Some(&[][..]));
     assert_eq!(empty.input_region_changed(), None);
@@ -338,7 +338,7 @@ fn hover_enters_and_leaves_nested_nodes() {
         move |h: bool| log.borrow_mut().push((name, h))
     };
     let mut ui = Ui::new(
-        row().on_hover(tag("row")).child(container().width(20).on_hover(tag("box"))).child(container().width(20)),
+        row().on_hover(tag("row")).child(rect().width(20).on_hover(tag("box"))).child(rect().width(20)),
     );
     frame(&mut ui);
     ui.pointer_move(5.0, 5.0);
@@ -357,15 +357,15 @@ fn fragments_do_not_hide_siblings_from_hits() {
     let badge = signal(false);
     let c = clicks.clone();
     let mut ui = Ui::new(
-        stack()
+        zstack()
             .child(
-                container()
+                rect()
                     .size(30, 20)
                     .on_click(move || c.set(c.get() + 1))
                     .on_hover(move |h| hovered.set(h)),
             )
-            .child(show(badge, || container().size(6, 6).on_click(|| {})))
-            .child(each(signal(Vec::<u32>::new()), |n| *n, |_| container())),
+            .child(show(badge, || rect().size(6, 6).on_click(|| {})))
+            .child(each(signal(Vec::<u32>::new()), |n| *n, |_| rect())),
     );
     frame(&mut ui);
     ui.pointer_move(15.0, 10.0);
@@ -392,7 +392,7 @@ fn click_goes_to_topmost_handler() {
     let mut ui = Ui::new(
         row()
             .on_click(move || outer.set((outer.get().0 + 1, outer.get().1)))
-            .child(container().width(20).on_click(move || inner.set((inner.get().0, inner.get().1 + 1)))),
+            .child(rect().width(20).on_click(move || inner.set((inner.get().0, inner.get().1 + 1)))),
     );
     frame(&mut ui);
     ui.pointer_move(5.0, 5.0);
@@ -408,7 +408,7 @@ fn hover_rechecks_after_layout_moves_nodes() {
     let shift = signal(0u32);
     let hovered = signal(false);
     let mut ui = Ui::new(
-        row().child(container().width(shift)).child(container().width(20).on_hover(move |h| hovered.set(h))),
+        row().child(rect().width(shift)).child(rect().width(20).on_hover(move |h| hovered.set(h))),
     );
     frame(&mut ui);
     ui.pointer_move(5.0, 5.0);
@@ -448,7 +448,7 @@ fn many_writes_in_a_batch_invalidate_once() {
     let width = signal(0u32);
     let color = signal(RED);
     let calls = counter();
-    let mut ui = Ui::new(row().child(container().width(width).background(color)));
+    let mut ui = Ui::new(row().child(rect().width(width).background(color)));
     ui.on_invalidate({
         let calls = calls.clone();
         move || calls.set(calls.get() + 1)
@@ -490,8 +490,8 @@ fn animation_frames_do_not_allocate() {
     let on = signal(false);
     let mut ui = Ui::new(
         row()
-            .child(container().width(30).background((move || if on.get() { RED } else { BLUE }).spring()))
-            .child(container().width(30).translate_y((move || if on.get() { 4.0 } else { 0.0 }).spring())),
+            .child(rect().width(30).background((move || if on.get() { RED } else { BLUE }).spring()))
+            .child(rect().width(30).translate_y((move || if on.get() { 4.0 } else { 0.0 }).spring())),
     );
     let t0 = Instant::now();
     first(&mut ui, t0, 0);
@@ -513,8 +513,8 @@ fn animation_frames_do_not_allocate() {
 fn layout_frames_do_not_allocate() {
     let width = signal(10u32);
     let mut ui = Ui::new(
-        row().gap(4).child(container().width(width).background(RED)).child(
-            column().child(container().height(4).background(BLUE)).child(container().height(4).background(BLUE)),
+        row().gap(4).child(rect().width(width).background(RED)).child(
+            column().child(rect().height(4).background(BLUE)).child(rect().height(4).background(BLUE)),
         ),
     );
     frame(&mut ui);
@@ -560,7 +560,7 @@ fn tween_moves_opacity_without_layout() {
 fn background_fades_in_from_nothing() {
     let shown = signal(false);
     let mut ui = Ui::new(row().child(
-        container()
+        rect()
             .width(10)
             .background(animated(move || if shown.get() { RED } else { Rgba::TRANSPARENT }, LINEAR_100)),
     ));
@@ -575,7 +575,7 @@ fn background_fades_in_from_nothing() {
 #[test]
 fn retarget_continues_from_current_value() {
     let x = signal(0.0f32);
-    let mut ui = Ui::new(row().child(container().width(10).background(RED).translate_x(x.animate(LINEAR_100))));
+    let mut ui = Ui::new(row().child(rect().width(10).background(RED).translate_x(x.animate(LINEAR_100))));
     let t0 = Instant::now();
     first(&mut ui, t0, 0);
     x.set(100.0);
@@ -592,8 +592,8 @@ fn width_animation_moves_siblings() {
     let wide = signal(false);
     let mut ui = Ui::new(
         row()
-            .child(container().width(animated(move || if wide.get() { 40 } else { 20 }, LINEAR_100)).background(RED))
-            .child(container().width(10).background(BLUE)),
+            .child(rect().width(animated(move || if wide.get() { 40 } else { 20 }, LINEAR_100)).background(RED))
+            .child(rect().width(10).background(BLUE)),
     );
     let t0 = Instant::now();
     at(&mut ui, t0, 0, |_| ());
@@ -606,7 +606,7 @@ fn width_animation_moves_siblings() {
 fn same_target_is_noop_and_unanimatable_change_jumps() {
     let width = signal(Length::Px(10.0));
     let mut ui = Ui::new(row().align(Align::Start).child(
-        container().width(animated(width, LINEAR_100)).height(10).background(RED),
+        rect().width(animated(width, LINEAR_100)).height(10).background(RED),
     ));
     let t0 = Instant::now();
     first(&mut ui, t0, 0);
@@ -624,7 +624,7 @@ fn same_target_is_noop_and_unanimatable_change_jumps() {
 fn spring_hover_settles_exactly_and_stops() {
     let hovered = signal(false);
     let mut ui = Ui::new(row().child(
-        container()
+        rect()
             .width(20)
             .background((move || if hovered.get() { RED } else { BLUE }).spring())
             .on_hover(move |h| hovered.set(h)),
@@ -646,7 +646,7 @@ fn spring_hover_settles_exactly_and_stops() {
 fn animation_start_invalidates_once() {
     let x = signal(0.0f32);
     let calls = counter();
-    let mut ui = Ui::new(row().child(container().width(5).background(RED).translate_x(x.spring())));
+    let mut ui = Ui::new(row().child(rect().width(5).background(RED).translate_x(x.spring())));
     ui.on_invalidate({
         let calls = calls.clone();
         move || calls.set(calls.get() + 1)
@@ -668,7 +668,7 @@ fn show_builds_and_disposes_its_scope() {
         move || {
             let inner_effects = inner_effects.clone();
             effect(move || inner_effects.set(inner_effects.get() + 1));
-            container().width(10).background(RED)
+            rect().width(10).background(RED)
         }
     })));
     assert_eq!(rects(&mut ui, 1.0).len(), 0);
@@ -691,8 +691,8 @@ fn either_switches_branches() {
     let on = signal(true);
     let mut ui = Ui::new(row().child(either(
         on,
-        || container().width(10).background(RED),
-        || container().width(20).background(BLUE),
+        || rect().width(10).background(RED),
+        || rect().width(20).background(BLUE),
     )));
     assert_eq!(ui.paint(BAR, 1.0, |q, _, _| q[0].rect[2]), 10.0);
     on.set(false);
@@ -706,9 +706,9 @@ fn fragments_add_no_gap() {
     let mut ui = Ui::new(
         row()
             .gap(10)
-            .child(container().width(5).background(RED))
-            .child(show(false, || container().width(5)))
-            .child(container().width(5).background(BLUE)),
+            .child(rect().width(5).background(RED))
+            .child(show(false, || rect().width(5)))
+            .child(rect().width(5).background(BLUE)),
     );
     assert_eq!(rects(&mut ui, 1.0)[1][0], 15.0, "one gap, not two");
 }
@@ -721,7 +721,7 @@ fn each_keeps_identity_and_scopes_across_updates() {
         let builds = builds.clone();
         move |item| {
             builds.set(builds.get() + 1);
-            container().width(10).background(move || item.get().1)
+            rect().width(10).background(move || item.get().1)
         }
     })));
     frame(&mut ui);
@@ -763,7 +763,7 @@ fn dropping_ui_disposes_everything() {
     let before = graph_stats();
     let ui = Ui::new(move || {
         let derived = memo(move || color.get());
-        row().background(derived).child(show(true, container))
+        row().background(derived).child(show(true, rect))
     });
     drop(ui);
     let after = graph_stats();
@@ -796,7 +796,7 @@ fn text_change_relayouts_color_change_patches() {
     let content = signal(String::from("9:59"));
     let color = signal(Rgba::WHITE);
     let mut ui = Ui::new(
-        row().child(container().width(20).background(BLUE)).child(text(content).font(&font).color(color)),
+        row().child(rect().width(20).background(BLUE)).child(text(content).font(&font).color(color)),
     );
     frame(&mut ui);
     let before = ui.stats();
@@ -817,4 +817,16 @@ fn default_font_is_used_when_none_set() {
     set_default_font(font);
     let mut ui = Ui::new(row().child(text("x")));
     assert_eq!(ui.paint(BAR, 1.5, |q, _, _| q.iter().filter(|q| q.kind == Quad::GLYPH).count()), 1);
+}
+
+#[test]
+fn style_constructors_match_tuple_forms() {
+    use crate::bind::Convert;
+    assert_eq!(Corners::bottom_right(4.0), Corners { bottom_right: 4.0, ..Corners::ZERO });
+    assert_eq!(Corners::new(1.0, 2.0, 3.0, 4.0), (1, 2, 3, 4).convert());
+    assert_eq!(Insets::new(1.0, 2.0, 3.0, 4.0), (1, 2, 3, 4).convert());
+    assert_eq!(Insets::symmetric(5.0, 6.0), (5, 6).convert());
+    assert_eq!(Insets::x(8.0), Insets { left: 8.0, right: 8.0, ..Insets::ZERO });
+    assert_eq!(pct(50u8), pct(50.0));
+    assert_eq!(Rgba::hex(0x11223380).with_alpha(1.0), Rgba::hex(0x112233ff));
 }

@@ -7,7 +7,7 @@
 //! wakes up.
 //!
 //! ```no_run
-//! use shellous::{Align, Animate, App, Layer, LayerAnchor, LayerConfig, Rgba, Size, container, row, signal, text};
+//! use shellous::{Align, Animate, App, Layer, LayerAnchor, LayerConfig, Rgba, Size, rect, row, signal, text};
 //!
 //! App::new(())?
 //!     .per_output(
@@ -26,7 +26,7 @@
 //!                 .background(Rgba::hex(0x1e1e2eff))
 //!                 .child(text("hello"))
 //!                 .child(
-//!                     container()
+//!                     rect()
 //!                         .size(20, 20)
 //!                         .radius((move || if hovered.get() { 10 } else { 4 }).spring())
 //!                         .background(Rgba::hex(0x89b4faff))
@@ -66,8 +66,8 @@ pub use shellous_reactive::{
 };
 pub use shellous_ui::{
     Align, AlignSelf, Animate, Animated, Corner, Corners, Damage, Dynamic, Easing, Element, Font, FontError, Insets,
-    IntoBind, Justify, Length, Spring, Transition, Ui, View, animated, column, container, each, either, fill, fillet,
-    motion, pct, rect, row, set_default_font, show, spacer, stack, text,
+    IntoBind, Justify, Length, Spring, Transition, Ui, View, animated, column, each, either, fill, fillet,
+    motion, pct, rect, row, set_default_font, show, spacer, text, zstack,
 };
 pub use shellous_wayland::{
     KeyboardInteractivity, Layer, LayerAnchor, LayerConfig, LayerConfigBuilder, Margin, OutputId, OutputInfo, Rect,

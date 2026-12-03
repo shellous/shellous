@@ -14,7 +14,7 @@ use shellous_reactive::{Owner, ReadSignal, Signal, create_root, effect, signal, 
 use shellous_text::Font;
 use shellous_types::{Corner, Rgba};
 
-use crate::bind::{Bind, IntoBind, Source};
+use crate::bind::{Bind, Convert, IntoBind, Source};
 use crate::style::{Align, AlignSelf, Corners, Direction, Insets, Justify, LayoutStyle, Length};
 use crate::tree::{ClickHandler, Content, HoverHandler, NodeId, Slot, Text, Tree, slot};
 
@@ -149,9 +149,9 @@ struct Props {
     color: Option<Bind<Rgba>>,
 }
 
-/// A node: a container that lays out children, paints a background and
-/// border and reacts to the pointer, or a text leaf. Built by [`row`],
-/// [`column`], [`stack`], [`container`], [`spacer`] and [`text`].
+/// A node: a box that lays out children, paints a background and border
+/// and reacts to the pointer, or a text leaf. Built by [`row`], [`column`],
+/// [`zstack`], [`rect`], [`fillet`], [`spacer`] and [`text`].
 ///
 /// Every setter takes a plain value, a signal, a memo or a closure; most
 /// also take an animated value ([`animated`](crate::animated)):
@@ -159,7 +159,7 @@ struct Props {
 /// ```
 /// use shellous_reactive::signal;
 /// use shellous_types::Rgba;
-/// use shellous_ui::{Align, Animate, container, row, text};
+/// use shellous_ui::{Align, Animate, rect, row, text};
 ///
 /// let hovered = signal(false);
 /// let bar = row()
@@ -169,7 +169,7 @@ struct Props {
 ///     .align(Align::Center)
 ///     .background((move || if hovered.get() { Rgba::hex(0x45475aff) } else { Rgba::hex(0x1e1e2eff) }).tween(120))
 ///     .on_hover(move |h| hovered.set(h))
-///     .child(container().size(24, 24).radius(6).background(Rgba::hex(0xf38ba8ff)))
+///     .child(rect().size(24, 24).radius(6).background(Rgba::hex(0xf38ba8ff)))
 ///     .child(text("hello").font_size(13));
 /// ```
 pub struct Element {
@@ -204,24 +204,20 @@ pub fn column() -> Element {
 
 /// Overlays children in the same box, later ones on top. Each child is
 /// placed with [`Element::align`] on both axes (default: stretched to fill).
-pub fn stack() -> Element {
-    element(Direction::Stack)
+pub fn zstack() -> Element {
+    element(Direction::ZStack)
 }
 
-/// A plain box: background, border, size. Children stack top to bottom.
-pub fn container() -> Element {
+/// A plain box: background, border, size. Children go top to bottom as in
+/// a [`column`]; for anything laid out, use [`row`] or [`column`].
+pub fn rect() -> Element {
     column()
 }
 
-/// Same as [`container`].
-pub fn rect() -> Element {
-    container()
-}
-
-/// A concave corner piece: its box filled except a quarter circle centred on
-/// the corner opposite `filled` (radius: the box's shorter side). Size it
-/// square and put it against a panel so the panel's edge curves inward into
-/// the next edge, e.g. a bar panel flowing into the screen's top edge:
+/// A concave corner piece: a `radius`-sized square, filled except a quarter
+/// circle centred on the corner opposite `filled`. Put it against a panel
+/// so the panel's edge curves inward into the next edge, e.g. a bar panel
+/// flowing into the screen's top edge:
 ///
 /// ```
 /// # use shellous_ui::{Corner, Corners, fillet, row, Align};
@@ -231,20 +227,21 @@ pub fn rect() -> Element {
 /// // to the right in a curve.
 /// row()
 ///     .align(Align::Start)
-///     .child(row().size(120, 32).background(bg).radius(Corners { bottom_right: 14.0, ..Corners::ZERO }))
-///     .child(fillet(Corner::TopLeft).size(14, 14).background(bg));
+///     .child(row().size(120, 32).background(bg).radius(Corners::bottom_right(14.0)))
+///     .child(fillet(Corner::TopLeft, 14).background(bg));
 /// ```
 ///
 /// One extra quad, as cheap as a rect. Only `background` paints it.
-pub fn fillet(filled: Corner) -> Element {
-    let mut element = container();
+pub fn fillet(filled: Corner, radius: impl Convert<f32>) -> Element {
+    let radius = radius.convert();
+    let mut element = rect().size(radius, radius);
     element.props.fillet = Some(filled);
     element
 }
 
 /// Takes up the free space along its parent's main axis.
 pub fn spacer() -> Element {
-    container().grow(1)
+    rect().grow(1)
 }
 
 /// A line of text (`\n` for more lines). Sized to the text; vertically
@@ -301,7 +298,7 @@ impl Element {
         grow: f32
     );
     setter!(
-        /// Cross-axis alignment of children (both axes in a [`stack`]).
+        /// Cross-axis alignment of children (both axes in a [`zstack`]).
         align: Align
     );
     setter!(

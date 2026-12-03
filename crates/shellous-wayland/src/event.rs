@@ -3,11 +3,9 @@ use std::sync::Arc;
 
 use shellous_types::Size;
 
-use crate::{
-    input::{SeatId, SeatInfo},
-    output::{OutputId, OutputInfo},
-    surface::SurfaceId,
-};
+use crate::output::{OutputId, OutputInfo};
+use crate::seat::{SeatId, SeatInfo};
+use crate::surface::SurfaceId;
 
 #[derive(Debug, Clone)]
 pub enum WaylandEvent {

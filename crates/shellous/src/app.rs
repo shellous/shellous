@@ -474,19 +474,35 @@ impl<D> State<D> {
 /// a configure or scale change, after [`Shell::request_redraw`], when a
 /// signal the last draw read changed, or on the frame after
 /// [`Frame::animate`].
-pub struct App<D: 'static> {
+pub struct App<D: 'static = ()> {
     event_loop: EventLoop<'static, State<D>>,
     /// Handles of started services, by service type.
     services: HashMap<TypeId, Box<dyn Any>>,
     state: State<D>,
 }
 
+impl App {
+    /// Connects to the compositor and sets up the GPU.
+    ///
+    /// For shells that keep their state in signals, which is the normal case.
+    /// Call this before starting other threads (see [`App::with_data`]).
+    pub fn new() -> Result<Self, Error> {
+        Self::with_data(())
+    }
+}
+
 impl<D: 'static> App<D> {
-    /// Connects to the compositor and sets up the GPU it renders with.
+    /// Like [`App::new`], but also owns `data`, which [`App::on_event`],
+    /// [`App::on_draw`] and [`App::insert_source`] callbacks receive as `&mut D`,
+    /// and which [`App::run`] returns.
+    ///
+    /// Use it for state that should not be reactive: GL handles, large or
+    /// fast-changing buffers. Changes to it are not tracked, so call
+    /// [`Shell::request_redraw`] yourself.
     ///
     /// Call this before starting other threads: on hybrid-GPU systems it
     /// selects the EGL vendor through an environment variable.
-    pub fn new(data: D) -> Result<Self, Error> {
+    pub fn with_data(data: D) -> Result<Self, Error> {
         let event_loop = EventLoop::try_new()?;
         let wayland = Wayland::connect()?;
         let options = GpuOptions { main_device: wayland.main_device(), ..GpuOptions::default() };
@@ -528,11 +544,11 @@ impl<D: 'static> App<D> {
     /// goes away, or the compositor closes the surface, both are destroyed.
     ///
     /// ```no_run
-    /// # use shellous::{App, Layer, LayerAnchor, LayerConfig, Rgba, Size, container};
+    /// # use shellous::{App, Layer, LayerAnchor, LayerConfig, Rgba, Size, rect};
     /// App::new(())?
     ///     .per_output(
     ///         |_| LayerConfig::builder("bar").layer(Layer::Top).anchor(LayerAnchor::HORIZONTAL | LayerAnchor::TOP).size(Size::new(0, 32)),
-    ///         |_output| container().background(Rgba::hex(0x1e1e2eff)),
+    ///         |_output| rect().background(Rgba::hex(0x1e1e2eff)),
     ///     )
     ///     .run()?;
     /// # Ok::<(), shellous::Error>(())

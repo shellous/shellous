@@ -1,15 +1,18 @@
-use wayland_client::{Proxy, QueueHandle};
-use wayland_client::protocol::{
-    wl_keyboard::WlKeyboard,
-    wl_pointer::WlPointer,
-    wl_seat::{self, WlSeat},
-    wl_touch::WlTouch,
-};
-use wayland_protocols::wp::cursor_shape::v1::client::{
-    wp_cursor_shape_device_v1::{Shape, WpCursorShapeDeviceV1},
-    wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
-};
+//! Seats: their public id and info, the input devices each seat has, and
+//! the `wl_seat` events. Device events are in `input.rs`.
 
+use std::collections::HashMap;
+
+use wayland_client::protocol::wl_keyboard::WlKeyboard;
+use wayland_client::protocol::wl_pointer::WlPointer;
+use wayland_client::protocol::wl_registry::WlRegistry;
+use wayland_client::protocol::wl_seat::{self, WlSeat};
+use wayland_client::protocol::wl_touch::WlTouch;
+use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum};
+use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::{Shape, WpCursorShapeDeviceV1};
+use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_manager_v1::WpCursorShapeManagerV1;
+
+use crate::event::WaylandEvent;
 use crate::state::WaylandState;
 use crate::surface::SurfaceId;
 
@@ -28,6 +31,41 @@ pub struct SeatInfo {
     pub pointer: bool,
     pub keyboard: bool,
     pub touch: bool,
+}
+
+const MAX_SEAT_VERSION: u32 = 7;
+
+#[derive(Default)]
+pub(crate) struct SeatManager {
+    seats: HashMap<SeatId, Seat>,
+}
+
+impl SeatManager {
+    pub(crate) fn bind(
+        &mut self,
+        registry: &WlRegistry,
+        name: u32,
+        version: u32,
+        qh: &QueueHandle<WaylandState>
+    ) -> SeatId {
+        let id = SeatId(name);
+        let proxy = registry.bind::<WlSeat, _, _>(name, version.min(MAX_SEAT_VERSION), qh, id);
+        self.remove(id);
+        self.seats.insert(id, Seat::new(proxy));
+        id
+    }
+
+    pub(crate) fn get_mut(&mut self, id: SeatId) -> Option<&mut Seat> {
+        self.seats.get_mut(&id)
+    }
+
+    /// Removes the seat. Returns true if it had been announced to the app.
+    pub(crate) fn remove(&mut self, id: SeatId) -> Option<bool> {
+        let seat = self.seats.remove(&id)?;
+        let announced = seat.announced();
+        seat.release();
+        Some(announced)
+    }
 }
 
 struct Pointer {
@@ -79,7 +117,7 @@ fn release_v3<P: Proxy>(proxy: &P, release: impl FnOnce(&P)) {
 }
 
 impl Seat {
-    pub(crate) fn new(proxy: WlSeat) -> Self {
+    fn new(proxy: WlSeat) -> Self {
         Self {
             proxy,
             info: SeatInfo::default(),
@@ -92,7 +130,7 @@ impl Seat {
         }
     }
 
-    pub(super) fn update_capabilities(
+    fn update_capabilities(
         &mut self,
         capabilities: wl_seat::Capability,
         cursor_shape: Option<&WpCursorShapeManagerV1>,
@@ -137,13 +175,13 @@ impl Seat {
     }
 
     /// Shows the default cursor over our surface. `serial` is from `wl_pointer.enter`.
-    pub(super) fn set_default_cursor(&self, serial: u32) {
+    pub(crate) fn set_default_cursor(&self, serial: u32) {
         if let Some(device) = self.pointer.as_ref().and_then(|p| p.cursor_shape.as_ref()) {
             device.set_shape(serial, Shape::Default);
         }
     }
 
-    pub(crate) fn release_devices(&mut self) {
+    fn release_devices(&mut self) {
         if let Some(pointer) = self.pointer.take() {
             pointer.release();
         }
@@ -157,24 +195,24 @@ impl Seat {
         self.keyboard_focus = None;
     }
 
-    pub(super) fn set_name(&mut self, name: String) {
+    fn set_name(&mut self, name: String) {
         self.info.name = Some(name);
     }
 
     /// True only the first time it is called: the seat is new to the app.
-    pub(super) fn first_announcement(&mut self) -> bool {
+    fn first_announcement(&mut self) -> bool {
         !std::mem::replace(&mut self.announced, true)
     }
 
-    pub(crate) fn announced(&self) -> bool {
+    fn announced(&self) -> bool {
         self.announced
     }
 
-    pub(crate) fn info(&self) -> &SeatInfo {
+    fn info(&self) -> &SeatInfo {
         &self.info
     }
 
-    pub(crate) fn release(mut self) -> SeatInfo {
+    fn release(mut self) -> SeatInfo {
         self.release_devices();
 
         if self.proxy.version() >= 5 {
@@ -182,5 +220,39 @@ impl Seat {
         }
 
         self.info
+    }
+}
+
+impl Dispatch<WlSeat, SeatId> for WaylandState {
+    fn event(
+        state: &mut Self,
+        _proxy: &WlSeat,
+        event: wl_seat::Event,
+        id: &SeatId,
+        _conn: &Connection,
+        qh: &QueueHandle<Self>
+    ) {
+        let id = *id;
+        let Some((seat, globals)) = state.seat_and_globals(id) else { return };
+
+        match event {
+            wl_seat::Event::Capabilities { capabilities: WEnum::Value(caps) } => {
+                seat.update_capabilities(caps, globals.cursor_shape.as_ref(), qh, id);
+            }
+
+            wl_seat::Event::Name { name } => seat.set_name(name),
+
+            _ => return,
+        }
+
+        let first = seat.first_announcement();
+        let info = seat.info().clone();
+        state.push_event(
+            if first {
+                WaylandEvent::SeatAdded { id, info }
+            } else {
+                WaylandEvent::SeatChanged { id, info }
+            }
+        );
     }
 }

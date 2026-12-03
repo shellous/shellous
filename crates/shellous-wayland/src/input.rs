@@ -1,14 +1,16 @@
+//! Pointer, keyboard and touch events, turned into [`WaylandEvent`]s for
+//! the surface that has focus.
+
 use std::sync::Arc;
 
 use wayland_client::protocol::wl_keyboard::{self, KeyState, KeymapFormat, WlKeyboard};
 use wayland_client::protocol::wl_pointer::{self, Axis, ButtonState, WlPointer};
-use wayland_client::protocol::wl_seat::{self, WlSeat};
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::protocol::wl_touch::{self, WlTouch};
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum};
 
 use crate::event::{Keymap, ScrollAxis, WaylandEvent};
-use crate::input::SeatId;
+use crate::seat::SeatId;
 use crate::state::WaylandState;
 use crate::surface::SurfaceId;
 
@@ -142,39 +144,5 @@ impl Dispatch<WlTouch, SeatId> for WaylandState {
         _qh: &QueueHandle<Self>,
     ) {
         // Touch is bound so the seat is complete, but events are not surfaced yet.
-    }
-}
-
-impl Dispatch<WlSeat, SeatId> for WaylandState {
-    fn event(
-        state: &mut Self,
-        _proxy: &WlSeat,
-        event: wl_seat::Event,
-        id: &SeatId,
-        _conn: &Connection,
-        qh: &QueueHandle<Self>
-    ) {
-        let id = *id;
-        let Some((seat, globals)) = state.seat_and_globals(id) else { return };
-
-        match event {
-            wl_seat::Event::Capabilities { capabilities: WEnum::Value(caps) } => {
-                seat.update_capabilities(caps, globals.cursor_shape.as_ref(), qh, id);
-            }
-
-            wl_seat::Event::Name { name } => seat.set_name(name),
-
-            _ => return,
-        }
-
-        let first = seat.first_announcement();
-        let info = seat.info().clone();
-        state.push_event(
-            if first {
-                WaylandEvent::SeatAdded { id, info }
-            } else {
-                WaylandEvent::SeatChanged { id, info }
-            }
-        );
     }
 }

@@ -25,6 +25,11 @@ impl Rgba {
         Self::new(channel(rgba, 24), channel(rgba, 16), channel(rgba, 8), channel(rgba, 0))
     }
 
+    /// The same color with alpha `a`, e.g. a dimmed `TEXT.with_alpha(0.6)`.
+    pub const fn with_alpha(self, a: f32) -> Self {
+        Self { a, ..self }
+    }
+
     /// Color channels multiplied by alpha, as Wayland compositors expect.
     pub fn premultiplied(self) -> Self {
         Self::new(self.r * self.a, self.g * self.a, self.b * self.a, self.a)

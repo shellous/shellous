@@ -31,7 +31,7 @@ use shellous::calloop::timer::{TimeoutAction, Timer};
 use shellous::{
     Align, Animate, App, Battery, BatteryService, BatteryStatus, Compositor, CompositorService, Corner, Corners,
     Element, Font, Layer, LayerAnchor, LayerConfig, Memo, OutputInfo, ReadSignal, Rgba, Signal, Size, View, Workspace, WorkspaceId,
-    animated, column, container, each, fillet, memo, motion, pct, row, set_default_font, show, signal, stack, text,
+    animated, column, each, fillet, memo, motion, pct, rect, row, set_default_font, show, signal, text, zstack,
 };
 
 const BAR_HEIGHT: u32 = 32;
@@ -69,7 +69,7 @@ fn bar(
 ) -> impl View {
     let output = output.with_untracked(|o| o.name.clone().unwrap_or_default());
 
-    stack()
+    zstack()
         .align(Align::Start)
         .child(
             // Flush with the screen's top-left corner: its right side curves
@@ -79,18 +79,18 @@ fn bar(
                 .child(
                     row()
                         .align(Align::Start)
-                        .child(panel(Corners { bottom_right: R, ..Corners::ZERO }).children(wm.map(|wm| workspaces(wm, output))))
-                        .child(fillet(Corner::TopLeft).size(R, R).background(BASE)),
+                        .child(panel(Corners::bottom_right(R)).children(wm.map(|wm| workspaces(wm, output))))
+                        .child(fillet(Corner::TopLeft, R).background(BASE)),
                 )
-                .child(fillet(Corner::TopLeft).size(R, R).background(BASE)),
+                .child(fillet(Corner::TopLeft, R).background(BASE)),
         )
         .child(
             row()
                 .align(Align::Start)
                 .align_self((Align::Center, Align::Start))
-                .child(fillet(Corner::TopRight).size(R, R).background(BASE))
+                .child(fillet(Corner::TopRight, R).background(BASE))
                 .child(panel(Corners::bottom(R)).padding((16, 0)).child(text(clock).font_size(13).color(TEXT)))
-                .child(fillet(Corner::TopLeft).size(R, R).background(BASE)),
+                .child(fillet(Corner::TopLeft, R).background(BASE)),
         )
         .child(
             // Mirrors the left panel.
@@ -100,14 +100,14 @@ fn bar(
                 .child(
                     row()
                         .align(Align::Start)
-                        .child(fillet(Corner::TopRight).size(R, R).background(BASE))
+                        .child(fillet(Corner::TopRight, R).background(BASE))
                         .child(
-                            panel(Corners { bottom_left: R, ..Corners::ZERO })
+                            panel(Corners::bottom_left(R))
                                 .children(wm.map(title))
                                 .children(power.map(battery)),
                         ),
                 )
-                .child(fillet(Corner::TopRight).size(R, R).background(BASE)),
+                .child(fillet(Corner::TopRight, R).background(BASE)),
         )
 }
 
@@ -138,14 +138,14 @@ fn battery(battery: Battery) -> impl View {
                     .radius(3)
                     .border(1.5, color)
                     .child(
-                        container()
-                            .width(move || pct(f32::from(percent.get())))
+                        rect()
+                            .width(move || pct(percent.get()))
                             .radius(1)
                             .background(color),
                     ),
             )
             // The terminal nub.
-            .child(container().size(2, 5).radius(1).background(color))
+            .child(rect().size(2, 5).radius(1).background(color))
     };
     show(battery.present(), move || {
         row()
@@ -174,7 +174,7 @@ fn workspace(ws: ReadSignal<Workspace>, active: Memo<Option<WorkspaceId>>, wm: C
     let id = ws.with_untracked(|w| w.id);
     // Only the pills whose active state flips update when `active` changes.
     let is_active = memo(move || active.get() == Some(id));
-    let pill = stack()
+    let pill = zstack()
         .align(Align::Center)
         .height(20)
         .width((move || if is_active.get() { 36 } else { 20 }).spring())
@@ -190,10 +190,10 @@ fn workspace(ws: ReadSignal<Workspace>, active: Memo<Option<WorkspaceId>>, wm: C
     // A red dot in the pill's corner while the workspace has a fullscreen
     // window, drawn on top of it.
     let fullscreen = memo(move || ws.with(|w| w.fullscreen));
-    stack()
+    zstack()
         .align(Align::End)
         .child(pill)
-        .child(show(fullscreen, || container().size(6, 6).radius(3).background(RED)))
+        .child(show(fullscreen, || rect().size(6, 6).radius(3).background(RED)))
 }
 
 /// The focused window's title.
@@ -227,7 +227,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (now, until_next) = clock_now();
     let clock = signal(now);
 
-    let mut app = App::new(())?;
+    let mut app = App::new()?;
     // Workspaces and the window title need the compositor service; without
     // it the bar shows the clock and battery only.
     let wm = app.service(CompositorService).inspect_err(|error| tracing::warn!(%error, "no compositor")).ok();

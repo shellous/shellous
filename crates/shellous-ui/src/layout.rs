@@ -60,13 +60,13 @@ pub(crate) fn content_size(style: &LayoutStyle, children: &[Child]) -> (f32, f32
         match style.direction {
             Direction::Row => (w + cw, h.max(ch)),
             Direction::Column => (w.max(cw), h + ch),
-            Direction::Stack => (w.max(cw), h.max(ch)),
+            Direction::ZStack => (w.max(cw), h.max(ch)),
         }
     });
     let (w, h) = match style.direction {
         Direction::Row => (w + gaps, h),
         Direction::Column => (w, h + gaps),
-        Direction::Stack => (w, h),
+        Direction::ZStack => (w, h),
     };
     (w + p.left + p.right, h + p.top + p.bottom)
 }
@@ -83,14 +83,14 @@ pub(crate) fn place_children_into(style: &LayoutStyle, frame: Bounds, children: 
         (frame.h - p.top - p.bottom).max(0.0),
     );
     match style.direction {
-        Direction::Stack => out.extend(children.iter().map(|c| place_stacked(style.align, content, c))),
+        Direction::ZStack => out.extend(children.iter().map(|c| place_overlapping(style.align, content, c))),
         Direction::Row => place_line(style, content, children, true, out),
         Direction::Column => place_line(style, content, children, false, out),
     }
 }
 
 /// Size along an axis where the child is not competing for space: the
-/// cross axis of a row/column, or either axis of a stack.
+/// cross axis of a row/column, or either axis of a z-stack.
 fn cross_size(len: Length, available: f32, measured: f32, align: Align) -> f32 {
     match len {
         Length::Px(v) => v,
@@ -109,7 +109,7 @@ fn align_offset(align: Align, free: f32) -> f32 {
     }
 }
 
-fn place_stacked(align: Align, content: Bounds, c: &Child) -> Bounds {
+fn place_overlapping(align: Align, content: Bounds, c: &Child) -> Bounds {
     let AlignSelf { x: ax, y: ay } = c.align_self.unwrap_or(AlignSelf { x: align, y: align });
     let w = cross_size(c.width, content.w, c.measured.0, ax);
     let h = cross_size(c.height, content.h, c.measured.1, ay);
@@ -278,8 +278,8 @@ mod tests {
     }
 
     #[test]
-    fn stack_overlays_and_aligns_both_axes() {
-        let s = LayoutStyle { align: Align::Center, ..style(Direction::Stack) };
+    fn zstack_overlays_and_aligns_both_axes() {
+        let s = LayoutStyle { align: Align::Center, ..style(Direction::ZStack) };
         let out = place_children(&s, FRAME, &[fit(100.0, 20.0), fit(10.0, 10.0)]);
         assert_eq!(out[0], FRAME);
         assert_eq!(out[1], Bounds::new(45.0, 5.0, 10.0, 10.0));
@@ -287,8 +287,8 @@ mod tests {
 
     #[test]
     fn align_self_overrides_per_child() {
-        // A stack placing three children: top-left, top-centre, bottom-right.
-        let s = LayoutStyle { align: Align::Start, ..style(Direction::Stack) };
+        // A z-stack placing three children: top-left, top-centre, bottom-right.
+        let s = LayoutStyle { align: Align::Start, ..style(Direction::ZStack) };
         let at = |x, y| Child { align_self: Some(AlignSelf { x, y }), ..fit(10.0, 4.0) };
         let out = place_children(&s, FRAME, &[fit(10.0, 4.0), at(Align::Center, Align::Start), at(Align::End, Align::End)]);
         assert_eq!(out[0], Bounds::new(0.0, 0.0, 10.0, 4.0), "parent's align");
@@ -306,7 +306,7 @@ mod tests {
         let s = LayoutStyle { gap: 4.0, padding: Insets { left: 1.0, right: 1.0, top: 2.0, bottom: 2.0 }, ..style(Direction::Row) };
         let kids = [fit(10.0, 3.0), sized(Length::Px(5.0), Length::Px(8.0)), fit(0.0, 1.0)];
         assert_eq!(content_size(&s, &kids), (10.0 + 5.0 + 0.0 + 8.0 + 2.0, 8.0 + 4.0));
-        let stack = LayoutStyle { ..style(Direction::Stack) };
+        let stack = LayoutStyle { ..style(Direction::ZStack) };
         assert_eq!(content_size(&stack, &kids), (10.0, 8.0));
     }
 

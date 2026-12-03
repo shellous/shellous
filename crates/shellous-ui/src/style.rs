@@ -15,9 +15,10 @@ pub enum Length {
     Fraction(f32),
 }
 
-/// `pct(50.0)`: half of the parent's content box.
-pub fn pct(percent: f32) -> Length {
-    Length::Fraction(percent / 100.0)
+/// `pct(50)`: half of the parent's content box. Takes any number that
+/// converts to `f32`: integers, `f32`, `f64`.
+pub fn pct(percent: impl crate::Convert<f32>) -> Length {
+    Length::Fraction(percent.convert() / 100.0)
 }
 
 /// `fill()`: take all free space (weight 1).
@@ -25,7 +26,7 @@ pub fn fill() -> Length {
     Length::Fill(1.0)
 }
 
-/// Cross-axis alignment of children. In a stack, alignment on both axes.
+/// Cross-axis alignment of children. In a [`zstack`](crate::zstack), alignment on both axes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Align {
     Start,
@@ -37,7 +38,7 @@ pub enum Align {
 }
 
 /// Where one child sits in its parent, overriding the parent's `align`:
-/// horizontal and vertical. In a [`stack`](crate::stack) both apply; in a row
+/// horizontal and vertical. In a [`zstack`](crate::zstack) both apply; in a row
 /// only `y` (the cross axis), in a column only `x`. Setters take an [`Align`]
 /// (both axes) or `(x, y)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,14 +59,14 @@ pub enum Justify {
     SpaceEvenly,
 }
 
-/// How a container places its children.
+/// How a box places its children.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum Direction {
     Row,
     #[default]
     Column,
     /// Children overlap, each placed by `align` on both axes.
-    Stack,
+    ZStack,
 }
 
 /// Space inside a box's edges, logical pixels. Setters also take a number
@@ -79,12 +80,46 @@ pub struct Insets {
 }
 
 impl Insets {
-    pub const fn all(v: f32) -> Self {
-        Self { left: v, right: v, top: v, bottom: v }
+    pub const ZERO: Self = Self::all(0.0);
+
+    /// Same order as the `(left, top, right, bottom)` tuple.
+    pub const fn new(left: f32, top: f32, right: f32, bottom: f32) -> Self {
+        Self { left, right, top, bottom }
     }
 
+    pub const fn all(v: f32) -> Self {
+        Self::new(v, v, v, v)
+    }
+
+    /// `x` left and right, `y` top and bottom; same as the `(x, y)` tuple.
     pub const fn symmetric(x: f32, y: f32) -> Self {
-        Self { left: x, right: x, top: y, bottom: y }
+        Self::new(x, y, x, y)
+    }
+
+    /// Left and right only.
+    pub const fn x(v: f32) -> Self {
+        Self::symmetric(v, 0.0)
+    }
+
+    /// Top and bottom only.
+    pub const fn y(v: f32) -> Self {
+        Self::symmetric(0.0, v)
+    }
+
+    pub const fn left(v: f32) -> Self {
+        Self::new(v, 0.0, 0.0, 0.0)
+    }
+
+    pub const fn top(v: f32) -> Self {
+        Self::new(0.0, v, 0.0, 0.0)
+    }
+
+    pub const fn right(v: f32) -> Self {
+        Self::new(0.0, 0.0, v, 0.0)
+    }
+
+    pub const fn bottom(v: f32) -> Self {
+        Self::new(0.0, 0.0, 0.0, v)
     }
 }
 
@@ -117,8 +152,33 @@ pub struct Corners {
 impl Corners {
     pub const ZERO: Self = Self::all(0.0);
 
+    /// Same order as the tuple form: clockwise from the top left.
+    pub const fn new(top_left: f32, top_right: f32, bottom_right: f32, bottom_left: f32) -> Self {
+        Self { top_left, top_right, bottom_right, bottom_left }
+    }
+
     pub const fn all(r: f32) -> Self {
-        Self { top_left: r, top_right: r, bottom_right: r, bottom_left: r }
+        Self::new(r, r, r, r)
+    }
+
+    /// Rounds only the top-left corner.
+    pub const fn top_left(r: f32) -> Self {
+        Self::new(r, 0.0, 0.0, 0.0)
+    }
+
+    /// Rounds only the top-right corner.
+    pub const fn top_right(r: f32) -> Self {
+        Self::new(0.0, r, 0.0, 0.0)
+    }
+
+    /// Rounds only the bottom-right corner.
+    pub const fn bottom_right(r: f32) -> Self {
+        Self::new(0.0, 0.0, r, 0.0)
+    }
+
+    /// Rounds only the bottom-left corner.
+    pub const fn bottom_left(r: f32) -> Self {
+        Self::new(0.0, 0.0, 0.0, r)
     }
 
     /// Rounds the two top corners; the bottom ones stay square.
