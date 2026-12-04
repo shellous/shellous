@@ -9,7 +9,7 @@
 //! ```no_run
 //! use shellous::{Align, Animate, App, Layer, LayerAnchor, LayerConfig, Rgba, Size, rect, row, signal, text};
 //!
-//! App::new(())?
+//! App::new()?
 //!     .per_output(
 //!         |_| {
 //!             LayerConfig::builder("bar")
@@ -38,18 +38,22 @@
 //! # Ok::<(), shellous::Error>(())
 //! ```
 
+mod action;
 mod app;
+pub mod task;
 mod error;
 #[cfg(feature = "logging")]
 pub mod logging;
 
 pub use app::{App, Frame, Shell};
+pub use task::{Task, resource, spawn_blocking};
 pub use error::{BoxError, Error};
 
 pub use calloop;
 pub use shellous_compositor as compositor;
 #[cfg(feature = "battery")]
 pub use shellous_battery as battery;
+pub use shellous_ipc as ipc;
 pub use shellous_service as service;
 pub use shellous_gfx as gfx;
 pub use shellous_reactive as reactive;
@@ -60,16 +64,18 @@ pub use shellous_wayland as wayland;
 pub use shellous_battery::{Battery, BatteryService, Status as BatteryStatus};
 pub use shellous_compositor::{Compositor, CompositorService, Monitor, Window, Workspace, WorkspaceId};
 pub use shellous_service::Service;
+pub use shellous_image::{Fit, Image, ImageError};
 pub use shellous_reactive::{
     Binding, Effect, Memo, Observer, Owner, ReadSignal, Signal, batch, create_root, effect, memo, on_cleanup, signal,
     untrack,
 };
 pub use shellous_ui::{
     Align, AlignSelf, Animate, Animated, Corner, Corners, Damage, Dynamic, Easing, Element, Font, FontError, Insets,
-    IntoBind, Justify, Length, Spring, Transition, Ui, View, animated, column, each, either, fill, fillet,
-    motion, pct, rect, row, set_default_font, show, spacer, text, zstack,
+    IntoBind, Justify, Length, ScrollEvent, Spring, Transition, Ui, View, Visible, animated, column, each, either, fill,
+    fillet, image, motion, pct, rect, row, set_default_font, show, spacer, text, zstack,
 };
 pub use shellous_wayland::{
-    KeyboardInteractivity, Layer, LayerAnchor, LayerConfig, LayerConfigBuilder, Margin, OutputId, OutputInfo, Rect,
-    Rgba, ScrollAxis, SeatId, Size, SurfaceId, ToplevelConfig, WaylandEvent,
+    IntoSurfaceConfig, KeyEvent, KeyState, KeyboardInteractivity, Keysym, Layer, LayerAnchor, LayerConfig,
+    LayerConfigBuilder, Margin, Modifiers, OutputId, OutputInfo, Rect, Rgba, ScrollSource, SeatId, Size,
+    SurfaceConfig, SurfaceId, ToplevelConfig, ToplevelConfigBuilder, WaylandEvent,
 };

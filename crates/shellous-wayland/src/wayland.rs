@@ -153,6 +153,27 @@ impl Wayland {
     pub fn outputs(&self) -> impl Iterator<Item = (OutputId, &OutputInfo)> {
         self.state.outputs().iter()
     }
+
+    /// Whether the compositor lets clients register global shortcuts.
+    /// Hyprland does (with this crate's `hyprland` feature); most
+    /// compositors do not.
+    pub fn supports_global_shortcuts(&self) -> bool {
+        self.state.supports_global_shortcuts()
+    }
+
+    /// Offers global shortcut `app_id:id`, described by `description` in
+    /// the compositor's shortcut list. The shell picks no key: the user binds
+    /// one in the compositor's config (on Hyprland, the `global` dispatcher
+    /// with `app_id:id`). Presses and releases arrive as
+    /// [`WaylandEvent::GlobalShortcut`].
+    ///
+    /// Returns false, doing nothing, if the compositor has no global
+    /// shortcuts. Registering the same pair twice is a no-op. The compositor
+    /// ends the connection if another client already registered the same
+    /// pair: use an app id no other running client uses.
+    pub fn register_global_shortcut(&mut self, app_id: &str, id: &str, description: &str) -> bool {
+        self.state.register_global_shortcut(app_id, id, description)
+    }
 }
 
 /// So renderers (EGL, Vulkan) can use the connection.

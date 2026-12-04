@@ -104,13 +104,17 @@ enum Inner {
 
 macro_rules! each_backend {
     ($self:expr, $source:ident => $body:expr) => {
-        match &mut $self.0 {
+        // By place, not &mut: with no backend built in, `Inner` is empty and
+        // the match has no arms.
+        match $self.0 {
             #[cfg(feature = "hyprland")]
-            Inner::Hyprland($source) => $body,
+            Inner::Hyprland(ref mut $source) => $body,
         }
     };
 }
 
+// With no backend built in, the methods never run and ignore their arguments.
+#[cfg_attr(not(feature = "hyprland"), allow(unused_variables))]
 impl EventSource for CompositorSource {
     type Event = ();
     type Metadata = ();

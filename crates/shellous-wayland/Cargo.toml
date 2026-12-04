@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = ["hyprland"]
+# Hyprland's global shortcuts protocol (hyprland_global_shortcuts_v1).
+hyprland = ["dep:wayland-scanner"]
+
 [dependencies]
 shellous-types.workspace         = true
 calloop.workspace                = true
@@ -15,6 +20,8 @@ raw-window-handle.workspace      = true
 slotmap.workspace                = true
 thiserror.workspace              = true
 tracing.workspace                = true
+xkbcommon-dl.workspace           = true
+wayland-scanner                  = { workspace = true, optional = true }
 
 [lints]
 workspace = true

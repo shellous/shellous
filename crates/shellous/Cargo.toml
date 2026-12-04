@@ -5,11 +5,15 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-default = ["logging", "battery"]
+default = ["logging", "battery", "hyprland"]
 # Ready-made log output (`shellous::logging::init`). Turn off to install your own subscriber.
 logging = ["dep:tracing-subscriber"]
 # Battery service (`BatteryService`): sysfs + kernel uevents.
 battery = ["dep:shellous-battery"]
+# Hyprland extras: the compositor service backend, and actions offered as
+# Hyprland global shortcuts. Without it, actions still work through
+# `shellous msg` on every compositor.
+hyprland = ["shellous-wayland/hyprland", "shellous-compositor/hyprland"]
 
 [dependencies]
 shellous-wayland.workspace   = true
@@ -18,12 +22,18 @@ shellous-reactive.workspace  = true
 shellous-ui.workspace        = true
 shellous-compositor.workspace = true
 shellous-service.workspace   = true
+shellous-image               = { workspace = true, features = ["decode"] }
 shellous-battery             = { workspace = true, optional = true }
+shellous-ipc                 = { workspace = true, features = ["server"] }
 calloop.workspace            = true
 slotmap.workspace            = true
 thiserror.workspace          = true
 tracing.workspace            = true
 tracing-subscriber           = { workspace = true, optional = true }
+
+[target.'cfg(target_env = "gnu")'.dependencies]
+# mallopt: worker threads give freed decode buffers back to the system
+libc.workspace               = true
 
 [dev-dependencies]
 # examples only: local time for the clock
@@ -34,4 +44,8 @@ workspace = true
 
 [[example]]
 name = "bar"
+required-features = ["logging", "battery"]
+
+[[example]]
+name = "wallpaper"
 required-features = ["logging"]

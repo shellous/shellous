@@ -1,0 +1,5 @@
+# The style the code is written in: long lines, short expressions kept on
+# one line. Builder chains are sometimes split by hand for readability;
+# check `cargo fmt --check` before formatting everything.
+max_width = 100
+use_small_heuristics = "Max"

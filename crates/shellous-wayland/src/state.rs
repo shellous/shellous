@@ -36,6 +36,8 @@ pub(crate) struct WaylandState {
     has_events: Rc<Cell<bool>>,
     /// From dmabuf feedback during `connect`.
     main_device: Option<u64>,
+    #[cfg(feature = "hyprland")]
+    shortcuts: crate::shortcuts::GlobalShortcuts,
 }
 
 /// Region kinds a surface can set; see `wl_surface.set_opaque_region`.
@@ -51,6 +53,8 @@ impl WaylandState {
         queue_handle: QueueHandle<Self>
     ) -> Result<Self, WaylandError> {
         let globals = Globals::new(global_list, &queue_handle)?;
+        #[cfg(feature = "hyprland")]
+        let shortcuts = crate::shortcuts::GlobalShortcuts::new(global_list.bind(&queue_handle, 1..=1, ()).ok());
         let mut state = Self {
             queue_handle,
             globals,
@@ -60,6 +64,8 @@ impl WaylandState {
             events: VecDeque::new(),
             has_events: Rc::new(Cell::new(false)),
             main_device: None,
+            #[cfg(feature = "hyprland")]
+            shortcuts,
         };
 
         // Seats and outputs can come and go, so they are bound one by one,
@@ -123,6 +129,21 @@ impl WaylandState {
             .ok_or(WaylandError::SurfaceNotFound(id))?
             .destroy();
         Ok(())
+    }
+
+    pub(crate) fn supports_global_shortcuts(&self) -> bool {
+        #[cfg(feature = "hyprland")]
+        return self.shortcuts.is_supported();
+        #[cfg(not(feature = "hyprland"))]
+        false
+    }
+
+    #[cfg_attr(not(feature = "hyprland"), allow(unused_variables))]
+    pub(crate) fn register_global_shortcut(&mut self, app_id: &str, id: &str, description: &str) -> bool {
+        #[cfg(feature = "hyprland")]
+        return self.shortcuts.register(&self.queue_handle, app_id, id, description);
+        #[cfg(not(feature = "hyprland"))]
+        false
     }
 
     pub(crate) fn surface(&self, id: SurfaceId) -> Option<&Surface> {

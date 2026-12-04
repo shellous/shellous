@@ -7,6 +7,7 @@ mod error;
 mod event;
 mod globals;
 mod input;
+mod keyboard;
 mod output;
 mod role;
 mod seat;
@@ -14,16 +15,18 @@ mod source;
 mod state;
 mod surface;
 mod wayland;
+#[cfg(feature = "hyprland")]
+mod shortcuts;
 
 pub use config::{
-    KeyboardInteractivity, Layer, LayerAnchor, LayerConfig, LayerConfigBuilder, Margin, SurfaceConfig, ToplevelConfig,
-    ToplevelConfigBuilder,
+    IntoSurfaceConfig, KeyboardInteractivity, Layer, LayerAnchor, LayerConfig, LayerConfigBuilder, Margin, SurfaceConfig,
+    ToplevelConfig, ToplevelConfigBuilder,
 };
 pub use error::WaylandError;
-pub use event::{Keymap, ScrollAxis, WaylandEvent};
+pub use event::{Keymap, ScrollSource, WaylandEvent};
 pub use output::{OutputId, OutputInfo, OutputMode};
 pub use seat::{SeatId, SeatInfo};
-pub use shellous_types::{Rect, Rgba, Size};
+pub use shellous_types::{KeyEvent, KeyState, Keysym, Modifiers, Rect, Rgba, Size};
 pub use source::WaylandSource;
 pub use surface::{Surface, SurfaceId, SurfaceState};
 pub use wayland::Wayland;

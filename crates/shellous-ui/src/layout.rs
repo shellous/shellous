@@ -24,6 +24,13 @@ impl Bounds {
     pub(crate) fn contains(&self, x: f32, y: f32) -> bool {
         x >= self.x && y >= self.y && x < self.x + self.w && y < self.y + self.h
     }
+
+    /// The part of `self` inside `other`; empty (zero size) if none.
+    pub(crate) fn intersect(&self, other: Bounds) -> Bounds {
+        let (x0, y0) = (self.x.max(other.x), self.y.max(other.y));
+        let (x1, y1) = ((self.x + self.w).min(other.x + other.w), (self.y + self.h).min(other.y + other.h));
+        Bounds::new(x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0))
+    }
 }
 
 /// What layout needs to know about a child.

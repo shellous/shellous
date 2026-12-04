@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 shellous-types.workspace = true
+rustc-hash.workspace     = true
 swash.workspace          = true
 tracing.workspace        = true
 

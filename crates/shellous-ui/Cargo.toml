@@ -9,8 +9,14 @@ shellous-types.workspace    = true
 shellous-reactive.workspace = true
 shellous-gfx.workspace      = true
 shellous-text.workspace     = true
+shellous-image.workspace    = true
+rustc-hash.workspace        = true
 slotmap.workspace           = true
 tracing.workspace           = true
+
+[dev-dependencies]
+# doc examples decode files
+shellous-image = { workspace = true, features = ["decode"] }
 
 [lints]
 workspace = true

@@ -1,7 +1,7 @@
 use std::os::fd::OwnedFd;
 use std::sync::Arc;
 
-use shellous_types::Size;
+use shellous_types::{KeyEvent, Modifiers, Size};
 
 use crate::output::{OutputId, OutputInfo};
 use crate::seat::{SeatId, SeatInfo};
@@ -50,6 +50,15 @@ pub enum WaylandEvent {
     SurfaceCloseRequested {
         id: SurfaceId,
     },
+
+    /// A key the user bound to global shortcut `app_id:id` in the
+    /// compositor's config was pressed or released (see
+    /// [`Wayland::register_global_shortcut`](crate::Wayland::register_global_shortcut)).
+    GlobalShortcut {
+        app_id: String,
+        id: String,
+        pressed: bool,
+    },
     /// A good time to draw the next frame. `time` is in milliseconds with an
     /// undefined base: use it for animation deltas only.
     SurfaceFrameReady {
@@ -83,16 +92,24 @@ pub enum WaylandEvent {
         pressed: bool,
         time: u32,
     },
+    /// One pointer frame of scrolling: both axes at once. Amounts are
+    /// logical pixels for touchpads, 15 per notch for a wheel; positive
+    /// scrolls right and down.
     PointerScroll {
         seat: SeatId,
         surface: SurfaceId,
-        axis: ScrollAxis,
-        value: f64,
+        dx: f64,
+        dy: f64,
+        source: ScrollSource,
+        /// The fingers left the touchpad (or a wheel stopped): where
+        /// kinetic scrolling takes over. May come with no amount.
+        stop: bool,
         time: u32,
     },
 
     // Keyboard
-    /// New xkb keymap for the seat. Map it with xkbcommon.
+    /// New xkb keymap for the seat. Keys are already translated with it;
+    /// this is for clients that want the keymap itself.
     KeyboardKeymap {
         seat: SeatId,
         keymap: Keymap,
@@ -105,20 +122,24 @@ pub enum WaylandEvent {
         seat: SeatId,
         surface: SurfaceId,
     },
-    /// `key` is a Linux evdev scancode. Add 8 for the xkb keycode.
+    /// A key went down or up on the focused surface, translated with the
+    /// seat's keymap. Repeats are not sent here: the compositor leaves them
+    /// to clients (see [`WaylandEvent::KeyboardRepeat`]).
     Key {
         seat: SeatId,
         surface: SurfaceId,
-        key: u32,
-        pressed: bool,
+        key: KeyEvent,
         time: u32,
     },
+    /// Modifier state changed. The raw masks are for the keymap; `modifiers`
+    /// is what they mean.
     KeyboardModifiers {
         seat: SeatId,
         depressed: u32,
         latched: u32,
         locked: u32,
         group: u32,
+        modifiers: Modifiers,
     },
     /// Key repeat settings. `rate` 0 disables repeat.
     KeyboardRepeat {
@@ -146,15 +167,21 @@ impl WaylandEvent {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ScrollAxis {
-    Vertical,
-    Horizontal,
-}
-
 /// An xkb v1 keymap shared by the compositor: a read-only fd of `size` bytes.
 #[derive(Debug, Clone)]
 pub struct Keymap {
     pub fd: Arc<OwnedFd>,
     pub size: u32,
+}
+
+/// What produced a scroll.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScrollSource {
+    /// A mouse wheel (or tilt): turns in notches, 15 per notch.
+    Wheel,
+    /// Fingers on a touchpad: logical pixels of motion.
+    Finger,
+    /// Anything else that scrolls continuously (a trackpoint, a button
+    /// held to scroll): logical pixels.
+    Continuous,
 }

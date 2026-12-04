@@ -1,0 +1,24 @@
+[package]
+name = "shellous-image"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["decode"]
+# Decoding JPEG, PNG and WebP files (`Image::open`, `Image::from_bytes`).
+# Without it, images come from raw pixels only (`Image::from_rgba`).
+decode = ["dep:image", "dep:jpeg-decoder"]
+
+[dependencies]
+shellous-types.workspace = true
+thiserror.workspace      = true
+tracing.workspace        = true
+image                    = { workspace = true, optional = true }
+jpeg-decoder             = { workspace = true, optional = true }
+
+[dev-dependencies]
+image = { workspace = true, features = ["png", "jpeg"] }
+
+[lints]
+workspace = true

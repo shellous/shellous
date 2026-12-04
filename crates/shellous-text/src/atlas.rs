@@ -3,8 +3,8 @@
 //! size; after that drawing it is a texture lookup.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 
+use rustc_hash::FxHashMap;
 use shellous_types::Rect;
 use swash::scale::{Render, ScaleContext, Source};
 use swash::zeno::Format;
@@ -53,7 +53,7 @@ pub struct GlyphAtlas {
     size: u32,
     pixels: Vec<u8>,
     /// `None`: the glyph has no pixels (space) or does not fit at all.
-    entries: HashMap<Key, Option<AtlasEntry>>,
+    entries: FxHashMap<Key, Option<AtlasEntry>>,
     shelves: Vec<Shelf>,
     /// Top of the unused area below the last shelf.
     next_y: u32,
@@ -69,7 +69,7 @@ impl GlyphAtlas {
         Self {
             size,
             pixels: vec![0; (size * size) as usize],
-            entries: HashMap::new(),
+            entries: FxHashMap::default(),
             shelves: Vec::new(),
             next_y: 0,
             dirty: None,

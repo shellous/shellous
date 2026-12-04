@@ -13,6 +13,7 @@ use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::
 use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_manager_v1::WpCursorShapeManagerV1;
 
 use crate::event::WaylandEvent;
+use crate::keyboard::Xkb;
 use crate::state::WaylandState;
 use crate::surface::SurfaceId;
 
@@ -94,6 +95,10 @@ pub(crate) struct Seat {
     announced: bool,
     pub(crate) pointer_focus: Option<SurfaceId>,
     pub(crate) keyboard_focus: Option<SurfaceId>,
+    /// The keyboard's layout, once the compositor sent it.
+    pub(crate) xkb: Option<Xkb>,
+    /// The scroll of the current pointer frame, sent when it ends.
+    pub(crate) scroll: crate::input::PendingScroll,
 }
 
 /// Creates the device when it becomes available, releases it when it goes away.
@@ -127,6 +132,8 @@ impl Seat {
             announced: false,
             pointer_focus: None,
             keyboard_focus: None,
+            xkb: None,
+            scroll: crate::input::PendingScroll::default(),
         }
     }
 

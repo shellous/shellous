@@ -1,25 +1,31 @@
 //! The shell runner: event loop + Wayland + GPU + reactive redraws.
 
 use std::any::{Any, TypeId};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Duration;
 
-use calloop::{EventLoop, EventSource, LoopSignal, RegistrationToken};
+use calloop::timer::{TimeoutAction, Timer};
+use calloop::{EventLoop, EventSource, LoopHandle, LoopSignal, RegistrationToken};
 use shellous_gfx::{GfxError, Gpu, GpuOptions, GpuSurface, gl};
 use shellous_reactive::{Observer, ReadSignal, Signal, batch, signal};
 use shellous_service::Service;
 use shellous_ui::{Damage, Ui, View};
 use shellous_wayland::{
-    LayerConfigBuilder, OutputId, OutputInfo, Rect, Rgba, Size, SurfaceConfig, SurfaceId, Wayland, WaylandEvent,
+    IntoSurfaceConfig, KeyEvent, KeyState, LayerConfigBuilder, OutputId, OutputInfo, Rect, Rgba, ScrollSource,
+    SeatId, Size, SurfaceConfig, SurfaceId, Wayland, WaylandError, WaylandEvent,
 };
 use slotmap::SecondaryMap;
 
+use crate::action::Actions;
 use crate::error::{BoxError, Error};
 
 type EventFn<D> = Box<dyn FnMut(&mut Shell, &mut D, WaylandEvent) -> Result<(), BoxError>>;
 type DrawFn<D> = Box<dyn FnMut(&mut Frame<'_>, &mut D) -> Result<(), BoxError>>;
 type MountFn = Box<dyn Fn(&mut Shell, SurfaceId, ReadSignal<OutputInfo>) -> Result<(), Error>>;
+type ConfigFn = Box<dyn Fn() -> Result<SurfaceConfig, WaylandError>>;
+type MountViewFn = Box<dyn Fn(&mut Shell, SurfaceId) -> Result<(), Error>>;
 
 /// Surfaces that need drawing. Filled by view invalidations and observer
 /// callbacks (inside reactive flushes), drained before rendering.
@@ -56,6 +62,73 @@ struct PerOutput {
     config: Box<dyn Fn(&OutputInfo) -> LayerConfigBuilder>,
     mount: MountFn,
     surfaces: HashMap<OutputId, (SurfaceId, Signal<OutputInfo>)>,
+}
+
+impl PerOutput {
+    /// Creates, updates or destroys this set's surface for the output an
+    /// event is about.
+    fn handle(&mut self, shell: &mut Shell, event: &WaylandEvent) -> Result<(), Error> {
+        let closed = match event {
+            WaylandEvent::OutputAdded { id, info } => {
+                let config = (self.config)(info).output(Some(*id)).build()?;
+                let surface = shell.create_surface(config)?;
+                // Not owned by any scope: disposed when the output goes.
+                let info_signal = signal(info.clone());
+                if let Err(error) = (self.mount)(shell, surface, info_signal.read_only()) {
+                    info_signal.dispose();
+                    shell.destroy_surface(surface)?;
+                    return Err(error);
+                }
+                self.surfaces.insert(*id, (surface, info_signal));
+                None
+            }
+            WaylandEvent::OutputChanged { id, info } => {
+                if let Some((_, info_signal)) = self.surfaces.get(id) {
+                    info_signal.set_if_changed(info.clone());
+                }
+                None
+            }
+            WaylandEvent::OutputRemoved { id } => Some(*id),
+            WaylandEvent::SurfaceCloseRequested { id } => {
+                self.surfaces.iter().find(|(_, (surface, _))| surface == id).map(|(output, _)| *output)
+            }
+            _ => None,
+        };
+        if let Some((surface, info_signal)) = closed.and_then(|output| self.surfaces.remove(&output)) {
+            shell.destroy_surface(surface)?;
+            info_signal.dispose();
+        }
+        Ok(())
+    }
+}
+
+/// Surfaces created by [`App::surface_when`]: each exists while its signal
+/// is true.
+#[derive(Default)]
+struct Toggled {
+    entries: Vec<ToggledSurface>,
+    /// Set when an `open` signal changed: the entries need syncing. Signal
+    /// subscriptions run inside reactive flushes, where the shell cannot be
+    /// borrowed, so they only raise this.
+    changed: Rc<Cell<bool>>,
+}
+
+struct ToggledSurface {
+    open: Signal<bool>,
+    config: ConfigFn,
+    mount: MountViewFn,
+    surface: Option<SurfaceId>,
+}
+
+impl ToggledSurface {
+    fn create(&self, shell: &mut Shell) -> Result<SurfaceId, Error> {
+        let id = shell.create_surface((self.config)()?)?;
+        if let Err(error) = (self.mount)(shell, id) {
+            shell.destroy_surface(id)?;
+            return Err(error);
+        }
+        Ok(id)
+    }
 }
 
 /// Everything a callback can act on: surfaces, the Wayland connection, the loop.
@@ -114,13 +187,19 @@ impl Shell {
 
     /// Removes the view mounted on `id`, if any.
     pub fn unmount(&mut self, id: SurfaceId) {
-        if let Some(slot) = self.slots.get_mut(id) {
-            if slot.ui.take().is_some()
-                && let Err(error) = self.wayland.set_input_region(id, None)
-            {
-                tracing::warn!(?id, %error, "resetting input region failed");
-            }
-            slot.dirty = true;
+        let Some(slot) = self.slots.get_mut(id) else { return };
+        slot.dirty = true;
+        if slot.ui.take().is_some() {
+            slot.opaque = None;
+            self.reset_regions(id);
+        }
+    }
+
+    /// Back to the defaults: nothing opaque, input everywhere.
+    fn reset_regions(&self, id: SurfaceId) {
+        let reset = self.wayland.set_opaque_region(id, None).and_then(|()| self.wayland.set_input_region(id, None));
+        if let Err(error) = reset {
+            tracing::warn!(?id, %error, "resetting surface regions failed");
         }
     }
 
@@ -215,6 +294,16 @@ impl Shell {
                     ui.pointer_button(button, pressed);
                 }
             }
+            WaylandEvent::PointerScroll { surface, dx, dy, source, stop, time, .. } => {
+                if let Some(ui) = self.ui_mut(surface) {
+                    if dx != 0.0 || dy != 0.0 {
+                        ui.scroll(dx, dy, source == ScrollSource::Wheel, time);
+                    }
+                    if stop {
+                        ui.scroll_end(time);
+                    }
+                }
+            }
             _ => {}
         }
         Ok(())
@@ -277,45 +366,183 @@ impl Frame<'_> {
     }
 }
 
-struct State<D> {
+struct State<D: 'static> {
     shell: Shell,
     data: D,
     on_event: Option<EventFn<D>>,
     on_draw: Option<DrawFn<D>>,
-    per_output: Option<PerOutput>,
+    per_output: Vec<PerOutput>,
+    toggled: Toggled,
+    actions: Actions,
+    /// For timers the state starts itself (key repeat).
+    handle: LoopHandle<'static, State<D>>,
+    repeat: KeyRepeat,
 }
 
-impl<D> State<D> {
-    /// Keeps one surface per output for [`App::per_output`].
-    fn handle_per_output(&mut self, event: &WaylandEvent) -> Result<(), Error> {
-        let Self { shell, per_output: Some(po), .. } = self else { return Ok(()) };
-        let closed = match event {
-            WaylandEvent::OutputAdded { id, info } => {
-                let config = (po.config)(info).output(Some(*id)).build()?;
-                let surface = shell.create_surface(config)?;
-                // Not owned by any scope: disposed when the output goes.
-                let info_signal = signal(info.clone());
-                (po.mount)(shell, surface, info_signal.read_only())?;
-                po.surfaces.insert(*id, (surface, info_signal));
-                None
+/// Repeats a held key. Wayland leaves repeating to clients: the compositor
+/// only says how fast.
+#[derive(Default)]
+struct KeyRepeat {
+    /// Keys per second and delay before the first repeat (ms), per seat.
+    /// A rate of 0 turns repeat off.
+    settings: HashMap<SeatId, (i32, i32)>,
+    held: Option<HeldKey>,
+}
+
+struct HeldKey {
+    seat: SeatId,
+    surface: SurfaceId,
+    key: KeyEvent,
+    /// Timestamp for the next repeat, on the compositor's clock.
+    time: u32,
+    interval_ms: u32,
+    timer: RegistrationToken,
+}
+
+/// Repeat settings until the compositor sends its own (wl_keyboard v4+
+/// always does): 25 keys per second after 600 ms.
+const DEFAULT_REPEAT: (i32, i32) = (25, 600);
+
+impl<D: 'static> State<D> {
+    /// Sends keys to the focused surface's view and repeats held ones.
+    fn handle_keys(&mut self, event: &WaylandEvent) {
+        match event {
+            WaylandEvent::KeyboardRepeat { seat, rate, delay } => {
+                self.repeat.settings.insert(*seat, (*rate, *delay));
             }
-            WaylandEvent::OutputChanged { id, info } => {
-                if let Some((_, info_signal)) = po.surfaces.get(id) {
-                    info_signal.set_if_changed(info.clone());
+            WaylandEvent::Key { seat, surface, key, time } => {
+                if let Some(ui) = self.shell.ui_mut(*surface) {
+                    ui.key(key);
                 }
-                None
+                let held = self.repeat.held.as_ref();
+                match key.state {
+                    KeyState::Pressed if key.repeats => self.start_repeat(*seat, *surface, key, *time),
+                    KeyState::Released if held.is_some_and(|h| h.seat == *seat && h.key.code == key.code) => {
+                        self.stop_repeat();
+                    }
+                    _ => {}
+                }
             }
-            WaylandEvent::OutputRemoved { id } => Some(*id),
-            WaylandEvent::SurfaceCloseRequested { id } => {
-                po.surfaces.iter().find(|(_, (surface, _))| surface == id).map(|(output, _)| *output)
+            WaylandEvent::KeyboardLeave { seat, .. } if self.repeat.held.as_ref().is_some_and(|h| h.seat == *seat) => {
+                self.stop_repeat();
             }
-            _ => None,
-        };
-        if let Some((surface, info_signal)) = closed.and_then(|output| po.surfaces.remove(&output)) {
-            shell.destroy_surface(surface)?;
-            info_signal.dispose();
+            _ => {}
         }
-        Ok(())
+    }
+
+    /// Repeats `key` after the seat's delay, at its rate, until released.
+    /// Replaces the key repeating before.
+    fn start_repeat(&mut self, seat: SeatId, surface: SurfaceId, key: &KeyEvent, time: u32) {
+        self.stop_repeat();
+        let (rate, delay) = self.repeat.settings.get(&seat).copied().unwrap_or(DEFAULT_REPEAT);
+        let (Ok(rate @ 1..), Ok(delay)) = (u32::try_from(rate), u32::try_from(delay)) else { return };
+        let interval_ms = (1000 / rate).max(1);
+        let timer = Timer::from_duration(Duration::from_millis(delay.into()));
+        let interval = Duration::from_millis(interval_ms.into());
+        let inserted = self.handle.insert_source(timer, move |_, _, state| {
+            if state.repeat_key() { TimeoutAction::ToDuration(interval) } else { TimeoutAction::Drop }
+        });
+        match inserted {
+            Ok(timer) => {
+                let key = KeyEvent { state: KeyState::Repeated, ..key.clone() };
+                let time = time.wrapping_add(delay);
+                self.repeat.held = Some(HeldKey { seat, surface, key, time, interval_ms, timer });
+            }
+            Err(error) => tracing::warn!(%error, "cannot start key repeat"),
+        }
+    }
+
+    fn stop_repeat(&mut self) {
+        if let Some(held) = self.repeat.held.take() {
+            self.handle.remove(held.timer);
+        }
+    }
+
+    /// One repeat of the held key: to the view, then to `on_event`. Returns
+    /// false (and forgets the key) if its surface is gone.
+    fn repeat_key(&mut self) -> bool {
+        let Some(held) = &mut self.repeat.held else { return false };
+        if !self.shell.slots.contains_key(held.surface) {
+            // The timer drops itself: no `remove` from inside its callback.
+            self.repeat.held = None;
+            return false;
+        }
+        let event = WaylandEvent::Key { seat: held.seat, surface: held.surface, key: held.key.clone(), time: held.time };
+        held.time = held.time.wrapping_add(held.interval_ms);
+        batch(|| {
+            if let WaylandEvent::Key { surface, key, .. } = &event
+                && let Some(ui) = self.shell.ui_mut(*surface)
+            {
+                ui.key(key);
+            }
+            if let Some(on_event) = &mut self.on_event
+                && let Err(e) = on_event(&mut self.shell, &mut self.data, event)
+            {
+                tracing::error!(error = %e, "event callback failed");
+            }
+        });
+        true
+    }
+}
+
+impl<D: 'static> State<D> {
+    /// Keeps one surface per output for each [`App::per_output`] set.
+    fn handle_per_output(&mut self, event: &WaylandEvent) -> Result<(), Error> {
+        let Self { shell, per_output, .. } = self;
+        // Every set sees the event, even if an earlier one failed.
+        let mut first_error = None;
+        for set in per_output {
+            if let Err(error) = set.handle(shell, event) {
+                first_error.get_or_insert(error);
+            }
+        }
+        first_error.map_or(Ok(()), Err)
+    }
+
+    /// A [`App::surface_when`] surface the compositor closed (its output
+    /// went away, for one): destroyed, and its signal set to false so the
+    /// shell's state says so. Setting it to true again opens a new one.
+    fn handle_toggled_close(&mut self, event: &WaylandEvent) -> Result<(), Error> {
+        let WaylandEvent::SurfaceCloseRequested { id } = event else { return Ok(()) };
+        let Some(entry) = self.toggled.entries.iter_mut().find(|e| e.surface == Some(*id)) else { return Ok(()) };
+        entry.surface = None;
+        if entry.open.is_alive() {
+            entry.open.set(false);
+        }
+        self.shell.destroy_surface(*id)
+    }
+
+    /// Creates the [`App::surface_when`] surfaces whose signal turned true
+    /// and destroys those whose signal turned false. Runs between loop
+    /// iterations, outside any handler, so a view can close its own surface.
+    fn sync_toggled(&mut self) {
+        if !self.toggled.changed.replace(false) {
+            return;
+        }
+        let mut failed = Vec::new();
+        for entry in &mut self.toggled.entries {
+            // A disposed signal counts as closed.
+            let open = entry.open.is_alive() && entry.open.get_untracked();
+            match (open, entry.surface) {
+                (true, None) => match entry.create(&mut self.shell) {
+                    Ok(id) => entry.surface = Some(id),
+                    Err(error) => {
+                        tracing::error!(%error, "cannot open surface");
+                        failed.push(entry.open);
+                    }
+                },
+                (false, Some(id)) => {
+                    entry.surface = None;
+                    if let Err(error) = self.shell.destroy_surface(id) {
+                        tracing::error!(?id, %error, "cannot close surface");
+                    }
+                }
+                _ => {}
+            }
+        }
+        // What could not open is reported closed. Syncing again finds
+        // nothing to do.
+        batch(|| failed.iter().for_each(|open| open.set(false)));
     }
 
     fn handle_wayland(&mut self) -> Result<(), shellous_wayland::WaylandError> {
@@ -326,8 +553,13 @@ impl<D> State<D> {
                 if let Err(e) = self.shell.preprocess(&event) {
                     tracing::error!(error = %e, "handling surface event failed");
                 }
+                self.handle_keys(&event);
                 if let Err(e) = self.handle_per_output(&event) {
                     tracing::error!(error = %e, "managing per-output surfaces failed");
+                }
+                self.actions.handle_event(&event);
+                if let Err(e) = self.handle_toggled_close(&event) {
+                    tracing::error!(error = %e, "closing surface failed");
                 }
                 if let Some(on_event) = &mut self.on_event
                     && let Err(e) = on_event(&mut self.shell, &mut self.data, event)
@@ -342,6 +574,7 @@ impl<D> State<D> {
     /// Runs after every loop iteration: draws each dirty surface that is not
     /// waiting for a frame callback.
     fn render(&mut self) {
+        self.sync_toggled();
         let Shell { slots, gpu, wayland, redraws, .. } = &mut self.shell;
         for id in redraws.borrow_mut().drain(..) {
             if let Some(slot) = slots.get_mut(id) {
@@ -372,60 +605,21 @@ impl<D> State<D> {
                 // `on_draw` paints over the whole buffer, so with it the view
                 // must be drawn in full every time.
                 let custom = self.on_draw.is_some();
-                // While animating, every frame is drawn, even one where nothing
-                // moved by a whole pixel: it is presented below so the
-                // compositor keeps sending frame callbacks.
-                let animating = ui.as_ref().is_some_and(Ui::is_animating);
 
-                // The view keeps itself up to date through its own bindings:
-                // painting it is not tracked.
-                let mut changed = match ui {
-                    Some(ui) => ui.paint(size, scale, |quads, view_damage, atlas| -> Result<Changed, GfxError> {
-                        if custom || animating || view_damage != Damage::None {
-                            gpu.clear(gpu_surface, Rgba::TRANSPARENT)?;
-                            gpu.draw_quads(gpu_surface, quads, atlas)?;
-                        } else if atlas.is_some() {
-                            // Nothing to draw here, but the shared atlas
-                            // texture still needs the new glyphs.
-                            gpu.draw_quads(gpu_surface, &[], atlas)?;
-                        }
-                        Ok(match view_damage {
-                            Damage::None => Changed::Nothing,
-                            Damage::Full => Changed::Everything,
-                            Damage::Partial(rects) => {
-                                damage.clear();
-                                damage.extend_from_slice(rects);
-                                Changed::Regions
-                            }
-                        })
-                    })?,
-                    None => {
-                        // Nothing mounted: map the surface with a clear buffer.
-                        gpu.clear(gpu_surface, Rgba::TRANSPARENT)?;
-                        Changed::Everything
-                    }
-                };
+                let mut changed = paint_view(ui.as_mut(), gpu, gpu_surface, size, scale, custom, damage)?;
 
                 if let Some(on_draw) = &mut self.on_draw {
-                    // What `on_draw` reads is tracked: a change redraws.
-                    observer.track(|| on_draw(&mut frame, &mut self.data))?;
+                    // What `on_draw` reads is tracked: a change redraws. A
+                    // failure is logged and the frame still presented, so
+                    // the view's changes and the frame pacing are not lost.
+                    if let Err(error) = observer.track(|| on_draw(&mut frame, &mut self.data)) {
+                        tracing::error!(?id, %error, "on_draw failed");
+                    }
                     changed = Changed::Everything;
                 }
 
-                // The compositor may skip what is behind an opaque view.
                 if let Some(ui) = ui {
-                    let state = (ui.is_opaque() && !custom, size);
-                    if *opaque != Some(state) {
-                        let full = [Rect::from_size(size)];
-                        wayland.set_opaque_region(id, state.0.then_some(&full[..]))?;
-                        *opaque = Some(state);
-                    }
-                    // Clicks on what the view leaves transparent go through
-                    // to what is below. `on_draw` may paint anywhere, so with
-                    // it the whole surface keeps taking input.
-                    if !custom && let Some(rects) = ui.input_region_changed() {
-                        wayland.set_input_region(id, Some(rects))?;
-                    }
+                    sync_regions(wayland, id, ui, opaque, size, custom)?;
                 }
 
                 // Running animations in the view, or `Frame::animate` from
@@ -463,7 +657,101 @@ impl<D> State<D> {
                 tracing::error!(?id, error = %e, "drawing surface failed");
             }
         }
+
+        self.free_dropped_images();
+
+        // Handlers run while drawing (hover refresh, scrolling into view,
+        // `on_visible`) may have changed a view after its frame was drawn,
+        // or opened or closed a surface: come back for that without waiting
+        // for the next event.
+        if self.toggled.changed.get() || !self.shell.redraws.borrow().is_empty() {
+            self.shell.signal.wakeup();
+        }
     }
+
+    /// Frees the GPU textures of images dropped since the last draw. Draws
+    /// do this too, but a closed popup's images may be the last change for
+    /// a long time: nothing else would draw.
+    fn free_dropped_images(&self) {
+        if !shellous_image::upload::has_freed() {
+            return;
+        }
+        let Shell { slots, gpu, .. } = &self.shell;
+        // The context is shared: any surface can make it current.
+        let Some(surface) = slots.values().find_map(|slot| slot.gpu.as_ref()) else { return };
+        if let Err(error) = gpu.free_dropped_images(surface) {
+            tracing::warn!(%error, "freeing image textures failed");
+        }
+    }
+}
+
+/// Paints the mounted view, or clears a surface with nothing mounted, and
+/// reports what changed. `redraw_all`: draw the view even if it did not
+/// change (`on_draw` paints over it). Partial damage is copied to `damage`.
+///
+/// The view keeps itself up to date through its own bindings: painting it
+/// is not tracked.
+fn paint_view(
+    ui: Option<&mut Ui>,
+    gpu: &Gpu,
+    surface: &GpuSurface,
+    size: Size,
+    scale: f64,
+    redraw_all: bool,
+    damage: &mut Vec<Rect>,
+) -> Result<Changed, GfxError> {
+    let Some(ui) = ui else {
+        // Nothing mounted: map the surface with a clear buffer.
+        gpu.clear(surface, Rgba::TRANSPARENT)?;
+        return Ok(Changed::Everything);
+    };
+    // While animating, every frame is drawn, even one where nothing moved
+    // by a whole pixel: it is presented so the compositor keeps sending
+    // frame callbacks.
+    let redraw_all = redraw_all || ui.is_animating();
+    ui.paint(size, scale, |quads, view_damage, atlas| {
+        if redraw_all || view_damage != Damage::None {
+            gpu.clear(surface, Rgba::TRANSPARENT)?;
+            gpu.draw_quads(surface, quads, atlas)?;
+        } else if atlas.is_some() {
+            // Nothing to draw here, but the shared atlas texture still
+            // needs the new glyphs.
+            gpu.draw_quads(surface, &[], atlas)?;
+        }
+        Ok(match view_damage {
+            Damage::None => Changed::Nothing,
+            Damage::Full => Changed::Everything,
+            Damage::Partial(rects) => {
+                damage.clear();
+                damage.extend_from_slice(rects);
+                Changed::Regions
+            }
+        })
+    })
+}
+
+/// Tells the compositor where the view is opaque (it may skip what is
+/// behind) and where it takes input (clicks on transparent parts go through
+/// to what is below). Sends only what changed. With `on_draw` (`custom`),
+/// which may paint anywhere, nothing is opaque and everything takes input.
+fn sync_regions(
+    wayland: &Wayland,
+    id: SurfaceId,
+    ui: &mut Ui,
+    opaque: &mut Option<(bool, Size)>,
+    size: Size,
+    custom: bool,
+) -> Result<(), WaylandError> {
+    let state = (ui.is_opaque() && !custom, size);
+    if *opaque != Some(state) {
+        let full = [Rect::from_size(size)];
+        wayland.set_opaque_region(id, state.0.then_some(&full[..]))?;
+        *opaque = Some(state);
+    }
+    if !custom && let Some(rects) = ui.input_region_changed() {
+        wayland.set_input_region(id, Some(rects))?;
+    }
+    Ok(())
 }
 
 /// A running shell: owns the event loop, the Wayland connection, the GPU and
@@ -504,6 +792,8 @@ impl<D: 'static> App<D> {
     /// selects the EGL vendor through an environment variable.
     pub fn with_data(data: D) -> Result<Self, Error> {
         let event_loop = EventLoop::try_new()?;
+        // Background tasks deliver their results through this loop.
+        crate::task::install(&event_loop.handle())?;
         let wayland = Wayland::connect()?;
         let options = GpuOptions { main_device: wayland.main_device(), ..GpuOptions::default() };
         // SAFETY: `Shell` drops `gpu` before `wayland`. The caller is told to
@@ -522,7 +812,17 @@ impl<D: 'static> App<D> {
             redraws: Rc::default(),
             signal: event_loop.get_signal(),
         };
-        let state = State { shell, data, on_event: None, on_draw: None, per_output: None };
+        let state = State {
+            shell,
+            data,
+            on_event: None,
+            on_draw: None,
+            per_output: Vec::new(),
+            toggled: Toggled::default(),
+            actions: Actions::new(),
+            handle: event_loop.handle(),
+            repeat: KeyRepeat::default(),
+        };
         Ok(Self { event_loop, services: HashMap::new(), state })
     }
 
@@ -543,9 +843,12 @@ impl<D: 'static> App<D> {
     /// as a signal, which follows mode or scale changes. When the output
     /// goes away, or the compositor closes the surface, both are destroyed.
     ///
+    /// Call it once per kind of surface: a bar and a wallpaper on every
+    /// output are two calls.
+    ///
     /// ```no_run
     /// # use shellous::{App, Layer, LayerAnchor, LayerConfig, Rgba, Size, rect};
-    /// App::new(())?
+    /// App::new()?
     ///     .per_output(
     ///         |_| LayerConfig::builder("bar").layer(Layer::Top).anchor(LayerAnchor::HORIZONTAL | LayerAnchor::TOP).size(Size::new(0, 32)),
     ///         |_output| rect().background(Rgba::hex(0x1e1e2eff)),
@@ -563,7 +866,131 @@ impl<D: 'static> App<D> {
             let view = Rc::clone(&view);
             shell.mount(id, move || view(info))
         });
-        self.state.per_output = Some(PerOutput { config: Box::new(config), mount, surfaces: HashMap::new() });
+        self.state.per_output.push(PerOutput { config: Box::new(config), mount, surfaces: HashMap::new() });
+        self
+    }
+
+    /// A surface that exists while `open` is true: launchers, popups,
+    /// switchers, menus.
+    ///
+    /// When `open` turns true, a surface is created from `config` and `view`
+    /// is built on it. When it turns false, the view is disposed (its
+    /// signals, effects and background tasks with it) and the surface and
+    /// its GPU buffer are destroyed, so a closed popup costs no memory.
+    /// Anything that should outlive a close, like a selection, belongs in
+    /// signals created outside `view`.
+    ///
+    /// Anything can open or close it by writing `open`: a click or key
+    /// handler (the view can close its own surface), a timer, a service. The
+    /// change takes effect after the current handler returns. If the
+    /// compositor closes the surface, `open` is set to false.
+    ///
+    /// `config` runs on every open, so it can pick the output then. A layer
+    /// surface without an output goes where the compositor puts new
+    /// surfaces, normally the focused output. Use
+    /// [`KeyboardInteractivity::Exclusive`](crate::KeyboardInteractivity::Exclusive)
+    /// for a popup that takes the keyboard while open: focus returns to the
+    /// previous window when it closes.
+    ///
+    /// ```no_run
+    /// # use shellous::{App, KeyboardInteractivity, Keysym, Layer, LayerConfig, Rgba, rect, signal};
+    /// let open = signal(false);
+    /// App::new()?
+    ///     .surface_when(
+    ///         open,
+    ///         || LayerConfig::builder("popup").layer(Layer::Overlay).keyboard_interactivity(KeyboardInteractivity::Exclusive),
+    ///         move || {
+    ///             rect().size(400, 300).background(Rgba::hex(0x1e1e2eff)).on_key(move |key| {
+    ///                 let close = key.is_down() && key.keysym == Keysym::Escape;
+    ///                 if close {
+    ///                     open.set(false);
+    ///                 }
+    ///                 close
+    ///             })
+    ///         },
+    ///     )
+    ///     .run()?;
+    /// # Ok::<(), shellous::Error>(())
+    /// ```
+    pub fn surface_when<C: IntoSurfaceConfig, V: View>(
+        mut self,
+        open: Signal<bool>,
+        config: impl Fn() -> C + 'static,
+        view: impl Fn() -> V + 'static,
+    ) -> Self {
+        let view = Rc::new(view);
+        let mount: MountViewFn = Box::new(move |shell, id| {
+            let view = Rc::clone(&view);
+            shell.mount(id, move || view())
+        });
+        let changed = Rc::clone(&self.state.toggled.changed);
+        // Called now and on every change: the first sync sees the initial
+        // value. Lives as long as `open`.
+        open.subscribe(move |_| changed.set(true));
+        self.state.toggled.entries.push(ToggledSurface {
+            open,
+            config: Box::new(move || config().into_surface_config()),
+            mount,
+            surface: None,
+        });
+        self
+    }
+
+    /// Offers an action the user can bind a key to in their compositor's
+    /// config: `f` runs when it is triggered, with the arguments given.
+    ///
+    /// The shell never watches global input and picks no key. Actions are
+    /// reached two ways:
+    ///
+    /// - On every compositor, through the `shellous` command (crate
+    ///   `shellous-ipc`): `shellous msg wallpapers` runs `wallpapers` in each
+    ///   running shell that offers it (`-i <app-id>` picks one shell), and
+    ///   `shellous msg volume up` passes `["up"]`. Bind a key to run it:
+    ///   ```text
+    ///   Hyprland   bind = SUPER, W, exec, shellous msg wallpapers
+    ///   Sway       bindsym $mod+w exec shellous msg wallpapers
+    ///   niri       Mod+W { spawn "shellous" "msg" "wallpapers"; }
+    ///   ```
+    ///   `shellous list` shows the running shells and their actions.
+    /// - Where the compositor has global shortcuts (Hyprland, with the
+    ///   `hyprland` feature), each action is also one, `<app-id>:<action>`,
+    ///   described by `description`. No process is started per press:
+    ///   ```text
+    ///   Hyprland   bind = SUPER, W, global, wallpaper:wallpapers
+    ///   ```
+    ///   Pressing runs `f` with no arguments; releasing does nothing.
+    ///
+    /// Names are 1-64 of `A-Z a-z 0-9 . _ -`, starting with a letter or
+    /// digit. Signal writes in `f` are batched, and opening or closing a
+    /// [`surface_when`](App::surface_when) surface from it works as from a
+    /// handler.
+    ///
+    /// # Panics
+    /// If `name` is not a valid name, or was already added.
+    ///
+    /// ```no_run
+    /// # use shellous::{App, signal};
+    /// let launcher = signal(false);
+    /// App::new()?
+    ///     .action("launcher", "Open or close the launcher", move |_| launcher.update(|open| *open = !*open))
+    ///     .run()?;
+    /// # Ok::<(), shellous::Error>(())
+    /// ```
+    pub fn action(mut self, name: &str, description: &str, f: impl FnMut(&[String]) + 'static) -> Self {
+        self.state.actions.add(name, description, Box::new(f));
+        self
+    }
+
+    /// Names this shell for [actions](App::action): `shellous msg -i <app-id>`
+    /// and Hyprland's `<app-id>:<action>`. Defaults to the executable's name.
+    ///
+    /// Two running shells cannot share an app id: the second one logs a
+    /// warning and offers no actions.
+    ///
+    /// # Panics
+    /// If `app_id` is not a valid name (see [`App::action`]).
+    pub fn app_id(mut self, app_id: impl Into<String>) -> Self {
+        self.state.actions.set_app_id(app_id.into());
         self
     }
 
@@ -599,7 +1026,7 @@ impl<D: 'static> App<D> {
     ///
     /// ```no_run
     /// # use shellous::{App, BatteryService, CompositorService, text};
-    /// let mut app = App::new(())?;
+    /// let mut app = App::new()?;
     /// let wm = app.service(CompositorService)?;
     /// let battery = app.service(BatteryService::default())?;
     /// let title = move || wm.active_window().with(|w| w.as_ref().map(|w| w.title.clone()).unwrap_or_default());
@@ -630,6 +1057,8 @@ impl<D: 'static> App<D> {
     /// Runs until [`Shell::stop`]. Blocks while there is nothing to do: no
     /// timeout, no polling.
     pub fn run(mut self) -> Result<D, Error> {
+        let State { actions, shell, .. } = &mut self.state;
+        actions.start(&self.event_loop.handle(), &mut shell.wayland);
         tracing::info!("entering event loop");
         self.event_loop.run(None, &mut self.state, State::render)?;
         tracing::info!("event loop stopped");

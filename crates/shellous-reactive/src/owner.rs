@@ -7,7 +7,9 @@ pub struct Owner {
     id: NodeId,
 }
 
-/// Runs `f` inside a new owner, nested in the current one (if any).
+/// Runs `f` inside a new owner, nested in the current one (if any): the
+/// returned owner can be disposed on its own, and is disposed with its
+/// parent. Without a current owner it lives until disposed.
 pub fn create_root<R>(f: impl FnOnce() -> R) -> (R, Owner) {
     let id = runtime::create_node(Kind::Root, None, None);
     let result = runtime::with_owner(Some(id), f);

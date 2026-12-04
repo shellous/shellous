@@ -51,7 +51,7 @@ const GREEN: Rgba = Rgba::hex(0xa6e3a1ff);
 /// The bar's font, built into the binary: no file lookup at startup, and the
 /// font is exactly the one picked here. A small font with only the scripts
 /// the bar shows keeps memory low (Satoshi Regular is 49 KB).
-static FONT: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Satoshi_Complete/Fonts/OTF/Satoshi-Regular.otf"));
+static FONT: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/assets/Satoshi-Regular.otf"));
 
 /// One bar. Signals and memos created here belong to this bar and are
 /// disposed with it; `clock`, `wm` and `power` are shared by all bars.

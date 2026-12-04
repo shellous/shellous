@@ -12,6 +12,7 @@
 
 use std::marker::PhantomData;
 
+use shellous_image::Image;
 use shellous_reactive::{Binding, Memo, Prop, ReadSignal, Signal};
 
 use crate::anim::{Animated, Interpolate, Transition};
@@ -64,6 +65,13 @@ macro_rules! to_f32 {
 }
 
 to_f32!(f64, i32, u32, u8, u16, i16);
+
+/// An image source that always has an image.
+impl Convert<Option<Image>> for Image {
+    fn convert(self) -> Option<Image> {
+        Some(self)
+    }
+}
 
 impl Convert<String> for &'static str {
     fn convert(self) -> String {

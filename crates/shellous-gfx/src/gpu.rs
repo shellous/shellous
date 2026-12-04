@@ -295,6 +295,11 @@ impl Gpu {
     ///
     /// `atlas` carries new glyph pixels for [`Quad::glyph`] quads; only its
     /// dirty region is uploaded. The atlas texture is shared by all surfaces.
+    ///
+    /// [`Quad::image`] quads upload their image's pixels on first draw; one
+    /// texture serves every surface. Once the last handle to the image
+    /// dropped, its texture is freed by the next draw or
+    /// [`Gpu::free_dropped_images`].
     pub fn draw_quads(&self, surface: &GpuSurface, quads: &[Quad], atlas: Option<AtlasUpload<'_>>) -> Result<(), GfxError> {
         if quads.is_empty() && atlas.is_none() {
             return Ok(());
@@ -311,6 +316,19 @@ impl Gpu {
             }
             renderer.draw(&self.gl, w, h, quads);
         }
+        Ok(())
+    }
+
+    /// Frees the textures of images whose last handle dropped, without
+    /// drawing. `surface` is any live surface: it only makes the shared
+    /// context current. Call it when nothing is about to draw, e.g. after a
+    /// popup showing images closed.
+    pub fn free_dropped_images(&self, surface: &GpuSurface) -> Result<(), GfxError> {
+        let mut renderer = self.quads.borrow_mut();
+        // No renderer: nothing was ever uploaded.
+        let Some(renderer) = renderer.as_mut() else { return Ok(()) };
+        self.make_current(surface)?;
+        renderer.free_textures(&self.gl);
         Ok(())
     }
 

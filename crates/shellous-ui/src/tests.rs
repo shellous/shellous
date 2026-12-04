@@ -3,7 +3,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use shellous_reactive::{batch, effect, graph_stats, memo, signal};
+use shellous_reactive::{Signal, batch, effect, graph_stats, memo, signal};
 use shellous_gfx::Quad;
 use shellous_types::{Rect, Rgba, Size};
 
@@ -162,6 +162,32 @@ fn paint_change_patches_in_place_and_damages_only_that_node() {
 }
 
 #[test]
+fn failed_patch_keeps_damage_of_earlier_patches() {
+    let x = signal(100.0f32);
+    let opacity = signal(1.0f32);
+    let mut ui = Ui::new(
+        zstack()
+            .align(Align::Start)
+            .child(rect().size(10, 10).background(RED).translate_x(x))
+            .child(rect().size(10, 10).background(BLUE).translate_x(150.0).opacity(opacity)),
+    );
+    frame(&mut ui);
+
+    // The first node moves (patched in place), then the second fades out
+    // entirely: its quad count changes, so the patch falls back to a rebuild.
+    batch(|| {
+        x.set(20.0);
+        opacity.set(0.0);
+    });
+    let D::Partial(rects) = frame(&mut ui) else { panic!("expected partial damage") };
+
+    let covers = |x0: i32, x1: i32| rects.iter().any(|r| r.x <= x0 && r.x + r.width as i32 >= x1);
+    assert!(covers(100, 110), "old box of the moved node: {rects:?}");
+    assert!(covers(20, 30), "new box of the moved node: {rects:?}");
+    assert!(covers(150, 160), "box of the faded node: {rects:?}");
+}
+
+#[test]
 fn setting_equal_value_does_nothing() {
     let color = signal(RED);
     let mut ui = Ui::new(row().background(color));
@@ -310,6 +336,38 @@ fn input_region_covers_painted_and_interactive_nodes() {
     empty.paint(BAR, 1.0, |_, _, _| ());
     assert_eq!(empty.input_region_changed(), Some(&[][..]));
     assert_eq!(empty.input_region_changed(), None);
+}
+
+#[test]
+fn input_region_is_recomputed_only_when_nodes_move_or_start_painting() {
+    let color = signal(RED);
+    let x = signal(0.0f32);
+    let mut ui = Ui::new(row().child(rect().size(10, 10).background(color).translate_x(x)));
+    frame(&mut ui);
+    let before = ui.stats().input_changes;
+
+    color.set(BLUE);
+    frame(&mut ui);
+    assert_eq!(ui.stats().input_changes, before, "a color change takes input where it did");
+
+    x.set(30.0);
+    frame(&mut ui);
+    assert_eq!(ui.stats().input_changes, before + 1, "a move does not");
+}
+
+#[test]
+fn a_clipping_node_stands_for_its_children_in_the_input_region() {
+    let offset = signal(0.0f32);
+    let mut ui = Ui::new(
+        row().child(
+            column()
+                .size(50, 32)
+                .scroll_y(offset)
+                .children((0..100).map(|_| rect().size(50, 10).background(RED).on_click(|| {}))),
+        ),
+    );
+    frame(&mut ui);
+    assert_eq!(ui.input_region_changed(), Some(&[Rect::new(0, 0, 50, 32)][..]));
 }
 
 #[test]
@@ -829,4 +887,431 @@ fn style_constructors_match_tuple_forms() {
     assert_eq!(Insets::x(8.0), Insets { left: 8.0, right: 8.0, ..Insets::ZERO });
     assert_eq!(pct(50u8), pct(50.0));
     assert_eq!(Rgba::hex(0x11223380).with_alpha(1.0), Rgba::hex(0x112233ff));
+}
+
+// --- Images ---------------------------------------------------------------
+
+fn solid(width: u32, height: u32) -> Image {
+    Image::from_rgba(Size::new(width, height), vec![255; (4 * width * height) as usize]).unwrap()
+}
+
+/// The image quads of a frame.
+fn image_quads(ui: &mut Ui) -> Vec<Quad> {
+    ui.paint(BAR, 1.0, |q, _, _| q.iter().filter(|q| q.image_id().is_some()).copied().collect())
+}
+
+#[test]
+fn image_takes_its_natural_size_without_one() {
+    let img = solid(40, 20);
+    let mut ui = Ui::new(row().align(Align::Start).child(image(img.clone())));
+    let q = image_quads(&mut ui);
+    assert_eq!(q.len(), 1);
+    assert_eq!(q[0].rect, [0.0, 0.0, 40.0, 20.0]);
+    assert_eq!(q[0].image_id(), Some(img.id()));
+    assert_eq!(q[0].border_color, [0.0, 0.0, 1.0, 1.0], "whole image");
+}
+
+#[test]
+fn cover_crops_the_centre_and_contain_letterboxes() {
+    // A 2:1 image in a 1:1 box.
+    let img = solid(200, 100);
+    let fit = signal(Fit::Cover);
+    let mut ui = Ui::new(row().child(image(img).size(20, 20).fit(fit)));
+    let q = image_quads(&mut ui)[0];
+    assert_eq!(q.rect, [0.0, 0.0, 20.0, 20.0]);
+    assert_eq!(q.border_color, [0.25, 0.0, 0.75, 1.0], "middle half of the width");
+
+    fit.set(Fit::Contain);
+    let q = image_quads(&mut ui)[0];
+    assert_eq!(q.rect, [0.0, 5.0, 20.0, 10.0], "centred, full width");
+    assert_eq!(q.border_color, [0.0, 0.0, 1.0, 1.0]);
+
+    fit.set(Fit::Fill);
+    let q = image_quads(&mut ui)[0];
+    assert_eq!((q.rect, q.border_color), ([0.0, 0.0, 20.0, 20.0], [0.0, 0.0, 1.0, 1.0]));
+}
+
+#[test]
+fn image_sits_between_background_and_border_with_radius_and_opacity() {
+    let mut ui = Ui::new(
+        row().child(image(solid(10, 10)).size(10, 10).background(RED).border(2, BLUE).radius(4).opacity(0.5)),
+    );
+    let quads = ui.paint(BAR, 1.0, |q, _, _| q.to_vec());
+    let kinds: Vec<u32> = quads.iter().map(Quad::base_kind).collect();
+    assert_eq!(kinds, [Quad::RECT, Quad::IMAGE, Quad::RECT]);
+    assert_eq!(quads[0].border_width, 0.0, "background without border");
+    assert_eq!(quads[2].color, [0.0; 4], "border without fill");
+    assert_eq!(quads[2].border_width, 2.0);
+    assert_eq!(quads[1].data, [4.0; 4], "rounded like the box");
+    assert_eq!(quads[1].color, [0.5; 4], "faded");
+}
+
+#[test]
+fn same_size_image_swap_patches_and_other_size_relayouts() {
+    let (a, b, c) = (solid(10, 10), solid(10, 10), solid(30, 10));
+    let src = signal(Some(a));
+    let mut ui = Ui::new(row().align(Align::Start).child(image(src)));
+    frame(&mut ui);
+    let before = ui.stats();
+
+    src.set(Some(b.clone()));
+    let damage = frame(&mut ui);
+    let after = ui.stats();
+    assert_eq!(after.layouts, before.layouts, "same size: no layout");
+    assert_eq!(after.patches, before.patches + 1);
+    assert_eq!(damage, D::Partial(vec![Rect::new(0, 0, 11, 11)]), "only the image");
+    assert_eq!(image_quads(&mut ui)[0].image_id(), Some(b.id()));
+
+    src.set(Some(c));
+    frame(&mut ui);
+    assert_eq!(ui.stats().layouts, after.layouts + 1, "new size: measured again");
+    assert_eq!(image_quads(&mut ui)[0].rect[2], 30.0);
+
+    src.set(None);
+    assert!(image_quads(&mut ui).is_empty(), "no image, nothing drawn");
+}
+
+#[test]
+fn image_takes_pointer_input_only_with_an_image() {
+    let src = signal(None::<Image>);
+    let mut ui = Ui::new(zstack().child(image(src).size(10, 10)));
+    frame(&mut ui);
+    assert_eq!(ui.input_region_changed(), Some(&[][..]));
+    src.set(Some(solid(10, 10)));
+    frame(&mut ui);
+    assert_eq!(ui.input_region_changed(), Some(&[Rect::new(0, 0, 10, 10)][..]));
+}
+
+// --- Keys -----------------------------------------------------------------
+
+fn key(keysym: Keysym, state: KeyState) -> KeyEvent {
+    KeyEvent { keysym, code: 0, text: None, modifiers: Modifiers::default(), state, repeats: true }
+}
+
+/// A key handler that logs `name` and returns `handled`.
+fn log_key(log: &Rc<RefCell<Vec<&'static str>>>, name: &'static str, handled: bool) -> impl Fn(&KeyEvent) -> bool + use<> {
+    let log = Rc::clone(log);
+    move |_| {
+        log.borrow_mut().push(name);
+        handled
+    }
+}
+
+#[test]
+fn keys_reach_children_first_then_later_siblings_then_the_root() {
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let mut ui = Ui::new(
+        row()
+            .on_key(log_key(&log, "root", false))
+            .child(column().on_key(log_key(&log, "a", false)).child(rect().on_key(log_key(&log, "a1", false))))
+            .child(rect().on_key(log_key(&log, "b", false))),
+    );
+    assert!(!ui.key(&key(Keysym::Escape, KeyState::Pressed)), "nobody handled it");
+    assert_eq!(*log.borrow(), ["b", "a1", "a", "root"]);
+}
+
+#[test]
+fn a_handled_key_goes_no_further() {
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let mut ui = Ui::new(
+        row().on_key(log_key(&log, "root", true)).child(rect().on_key(log_key(&log, "child", true))),
+    );
+    assert!(ui.key(&key(Keysym::Return, KeyState::Pressed)));
+    assert_eq!(*log.borrow(), ["child"]);
+}
+
+#[test]
+fn key_handlers_follow_shown_views_and_write_signals() {
+    let open = signal(true);
+    let selected = signal(0);
+    let mut ui = Ui::new(row().child(show(open, move || {
+        rect().on_key(move |key| {
+            if key.is_down() && key.keysym == Keysym::l {
+                selected.update(|i| *i += 1);
+                return true;
+            }
+            false
+        })
+    })));
+    assert!(ui.key(&key(Keysym::l, KeyState::Pressed)));
+    assert!(ui.key(&key(Keysym::l, KeyState::Repeated)));
+    assert!(!ui.key(&key(Keysym::l, KeyState::Released)), "releases are passed on");
+    assert_eq!(selected.get(), 2);
+
+    open.set(false);
+    assert!(!ui.key(&key(Keysym::l, KeyState::Pressed)), "hidden view's handler is gone");
+    assert_eq!(selected.get(), 2);
+}
+
+// --- Clipping and scrolling ------------------------------------------------
+
+/// Paints frame by frame (60 Hz) until animations have settled; returns
+/// the quads.
+fn settled(ui: &mut Ui, size: Size) -> Vec<Quad> {
+    let t = Instant::now();
+    for frame in 0..600 {
+        let quads = ui.paint_at(t + Duration::from_millis(frame * 16), size, 1.0, |q, _, _| q.to_vec());
+        if !ui.is_animating() {
+            return quads;
+        }
+    }
+    panic!("still animating after 10 s");
+}
+
+/// Ten 20 px rows in a 32 px tall vertical scroll area: 168 px of range.
+fn list(offset: Signal<f32>, selected: Signal<usize>) -> Element {
+    column().height(fill()).scroll_y(offset).children(
+        (0..10).map(move |i| rect().height(20).background(RED).scroll_into_view(move || selected.get() == i)),
+    )
+}
+
+#[test]
+fn clip_cuts_children_and_skips_those_outside() {
+    let mut ui = Ui::new(
+        zstack().align(Align::Start).child(
+            row()
+                .size(50, 32)
+                .clip()
+                .children((0..3).map(|_| rect().width(40).background(RED))),
+        ),
+    );
+    let quads = ui.paint(BAR, 1.0, |q, _, _| q.to_vec());
+    assert_eq!(quads.len(), 2, "the third child is entirely outside: not drawn");
+    assert_eq!(quads[0].rect, [0.0, 0.0, 40.0, 32.0]);
+    assert_eq!(quads[1].rect, [40.0, 0.0, 40.0, 32.0], "drawn whole...");
+    assert_eq!(quads[1].clip, [0.0, 0.0, 50.0, 32.0], "...and cut by the shader");
+}
+
+#[test]
+fn clipped_out_parts_take_no_input() {
+    let mut ui = Ui::new(
+        zstack().align(Align::Start).child(row().size(50, 32).clip().child(rect().width(120).on_click(|| {}))),
+    );
+    frame(&mut ui);
+    assert_eq!(ui.input_region_changed(), Some(&[Rect::new(0, 0, 50, 32)][..]));
+}
+
+#[test]
+fn scroll_moves_the_children_within_range() {
+    let offset = signal(0.0f32);
+    let mut ui = Ui::new(list(offset, signal(99)));
+    assert_eq!(settled(&mut ui, BAR)[0].rect, [0.0, 0.0, 200.0, 20.0]);
+
+    offset.set(10.0);
+    let quads = settled(&mut ui, BAR);
+    assert_eq!(quads[0].rect[1], -10.0, "children move up by the offset");
+    assert_eq!(quads.len(), 3, "only the rows that show are drawn");
+
+    offset.set(1000.0);
+    let quads = settled(&mut ui, BAR);
+    let last = quads.last().unwrap();
+    assert_eq!(last.rect[1] + last.rect[3], 32.0, "clamped: the last row ends at the bottom");
+}
+
+#[test]
+fn a_scroll_area_takes_no_room_on_its_axis() {
+    let mut ui = Ui::new(
+        zstack().align(Align::Start).child(
+            column()
+                .background(BLUE)
+                .child(rect().size(10, 8))
+                .child(column().scroll_y(signal(0.0)).children((0..10).map(|_| rect().size(10, 20)))),
+        ),
+    );
+    let quads = ui.paint(BAR, 1.0, |q, _, _| q.to_vec());
+    assert_eq!(quads[0].rect[3], 8.0, "the long list does not make its parent grow");
+}
+
+#[test]
+fn wheel_scrolls_by_a_step_and_passes_on_at_the_end() {
+    let offset = signal(0.0f32);
+    let outer = counter();
+    let seen = Rc::clone(&outer);
+    let mut ui = Ui::new(
+        column()
+            .on_scroll(move |_| {
+                seen.set(seen.get() + 1);
+                true
+            })
+            .child(list(offset, signal(99))),
+    );
+    frame(&mut ui);
+    ui.pointer_move(10.0, 10.0);
+
+    assert!(ui.scroll(0.0, 15.0, true, 0));
+    let step = 32f32.powf(2.0 / 3.0);
+    assert!((offset.get() - step).abs() < 1e-3, "one notch: {}", offset.get());
+    assert_eq!(outer.get(), 0, "the list took it");
+
+    assert!(ui.scroll(0.0, 1000.0, false, 0));
+    assert_eq!(offset.get(), 168.0, "touchpad pixels, clamped to the range");
+    frame(&mut ui);
+    assert!(ui.scroll(0.0, 5.0, false, 0), "at the end: the parent's handler gets it");
+    assert_eq!(outer.get(), 1);
+    assert_eq!(offset.get(), 168.0);
+}
+
+#[test]
+fn on_scroll_handlers_run_deepest_first() {
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let (a, b) = (Rc::clone(&log), Rc::clone(&log));
+    let mut ui = Ui::new(
+        row()
+            .on_scroll(move |_| {
+                a.borrow_mut().push("root");
+                true
+            })
+            .child(rect().width(50).on_scroll(move |s| {
+                b.borrow_mut().push("child");
+                s.dy > 0.0
+            })),
+    );
+    frame(&mut ui);
+    ui.pointer_move(10.0, 10.0);
+    assert!(ui.scroll(0.0, 1.0, false, 0));
+    assert!(ui.scroll(0.0, -1.0, false, 0));
+    assert_eq!(*log.borrow(), ["child", "child", "root"]);
+}
+
+#[test]
+fn a_selected_node_is_scrolled_into_view() {
+    let (offset, selected) = (signal(0.0f32), signal(0usize));
+    let mut ui = Ui::new(list(offset, selected));
+    settled(&mut ui, BAR);
+    assert_eq!(offset.get(), 0.0, "the first row already shows");
+
+    selected.set(5);
+    settled(&mut ui, BAR);
+    assert_eq!(offset.get(), 5.0 * 20.0 + 20.0 - 32.0, "scrolled just enough: row 5 at the bottom");
+    let quads = settled(&mut ui, BAR);
+    let row5 = quads.iter().find(|q| q.rect[1] > 0.0 && q.rect[1] + q.rect[3] == 32.0);
+    assert!(row5.is_some(), "and it is drawn there once the glide ends");
+
+    selected.set(2);
+    settled(&mut ui, BAR);
+    assert_eq!(offset.get(), 40.0, "back up: row 2 at the top");
+}
+
+#[test]
+fn touchpad_scrolls_follow_the_fingers_and_wheel_notches_glide() {
+    let offset = signal(0.0f32);
+    let mut ui = Ui::new(list(offset, signal(99)));
+    settled(&mut ui, BAR);
+    ui.pointer_move(10.0, 10.0);
+
+    ui.scroll(0.0, 12.0, false, 0);
+    let quads = ui.paint(BAR, 1.0, |q, _, _| q.to_vec());
+    assert_eq!(quads[0].rect[1], -12.0, "moved by exactly the finger's distance, at once");
+    assert!(!ui.is_animating(), "no glide behind the fingers");
+
+    ui.scroll(0.0, 15.0, true, 0);
+    ui.paint(BAR, 1.0, |_, _, _| ());
+    assert!(ui.is_animating(), "a wheel notch glides");
+}
+
+#[test]
+fn visibility_has_a_margin_and_hysteresis_and_reports_buffer_pixels() {
+    // Rows 20 px tall in a 32 px scroll area: near means within 16 px
+    // (half the area) of it; it turns false only past 64 px (twice).
+    let offset = signal(0.0f32);
+    let seen: Rc<RefCell<Vec<(usize, Visible)>>> = Rc::default();
+    let rows = (0..10).map(|i| {
+        let seen = Rc::clone(&seen);
+        rect().height(20).on_visible(move |v| seen.borrow_mut().push((i, v)))
+    });
+    let mut ui = Ui::new(column().height(fill()).scroll_y(offset).children(rows.collect::<Vec<_>>()));
+    let near = |seen: &Rc<RefCell<Vec<(usize, Visible)>>>| {
+        let mut state = [None; 10];
+        for (i, v) in seen.borrow().iter() {
+            state[*i] = Some(v.near);
+        }
+        state
+    };
+
+    ui.paint(BAR, 2.0, |_, _, _| ());
+    assert_eq!(seen.borrow().len(), 10, "everyone hears once after the first frame");
+    assert_eq!(seen.borrow()[0].1.size, Size::new(400, 40), "buffer pixels at scale 2");
+    // Rows 0, 1 show (0..40 > 32 is partly); row 2 starts 8 px past the
+    // edge (within 16): near; row 3 starts 28 px past: not.
+    assert_eq!(&near(&seen)[..4], &[Some(true), Some(true), Some(true), Some(false)]);
+
+    seen.borrow_mut().clear();
+    ui.paint(BAR, 2.0, |_, _, _| ());
+    assert!(seen.borrow().is_empty(), "nothing changed: nobody is called");
+
+    // At scale 1 every size changes (and is reported); nearness does not.
+    ui.paint(BAR, 1.0, |_, _, _| ());
+    assert_eq!(seen.borrow()[0].1, Visible { near: true, size: Size::new(200, 20) });
+    seen.borrow_mut().clear();
+
+    // Scroll 60 px down: row 0 (0..20) ends 40 px above the view: past the
+    // entering margin but within the leaving one, so it stays near.
+    offset.set(60.0);
+    settled(&mut ui, BAR);
+    let state = near(&seen);
+    assert_eq!(state[0], None, "row 0 unchanged: still near");
+    assert_eq!(state[4], Some(true), "row 4 (80..100) came near");
+
+    // Far down: row 0 is now beyond twice the area and lets go.
+    offset.set(168.0);
+    settled(&mut ui, BAR);
+    assert_eq!(near(&seen)[0], Some(false));
+}
+
+/// Like [`list`], but row `i` is colored with red = `i`, so the scroll
+/// offset shown can be read from any visible row.
+fn numbered_list(offset: Signal<f32>) -> Element {
+    column()
+        .height(fill())
+        .scroll_y(offset)
+        .children((0..10u32).map(|i| rect().height(20).background(Rgba::hex(0x0000_00ff | (i << 24)))))
+}
+
+/// The scroll offset the quads show: row `i` is at `20 i - offset`.
+fn shown_offset(quads: &[Quad]) -> f32 {
+    let q = quads[0];
+    20.0 * (q.color[0] * 255.0).round() - q.rect[1]
+}
+
+#[test]
+fn a_fast_swipe_keeps_scrolling_after_the_fingers_lift() {
+    let offset = signal(0.0f32);
+    let mut ui = Ui::new(numbered_list(offset));
+    settled(&mut ui, BAR);
+    ui.pointer_move(10.0, 10.0);
+
+    // 10 px every 10 ms: 1000 px/s, then the fingers lift.
+    for t in [0, 10, 20] {
+        ui.scroll(0.0, 10.0, false, t);
+    }
+    assert_eq!(offset.get(), 30.0, "1:1 while the fingers move");
+    assert!(ui.scroll_end(25), "flung");
+    // An 800 ms ease-out starting at 1000 px/s covers 267 px: clamped to
+    // the end of the list (168).
+    assert_eq!(offset.get(), 168.0);
+    let t = Instant::now();
+    ui.paint_at(t, BAR, 1.0, |_, _, _| ());
+    let early = ui.paint_at(t + Duration::from_millis(100), BAR, 1.0, |q, _, _| shown_offset(q));
+    assert!(ui.is_animating(), "still gliding");
+    assert!(early > 30.0 && early < 168.0, "partway: {early}");
+
+    // Touching again goes on from where it is shown, not from the target.
+    ui.scroll(0.0, 1.0, false, 200);
+    let now = ui.paint_at(t + Duration::from_millis(101), BAR, 1.0, |q, _, _| shown_offset(q));
+    assert!((now - (early + 1.0)).abs() < 0.5, "{now} after {early}");
+    assert!(!ui.is_animating(), "the fling stopped under the fingers");
+}
+
+#[test]
+fn fingers_that_rest_before_lifting_do_not_fling() {
+    let offset = signal(0.0f32);
+    let mut ui = Ui::new(list(offset, signal(99)));
+    settled(&mut ui, BAR);
+    ui.pointer_move(10.0, 10.0);
+    for t in [0, 10, 20] {
+        ui.scroll(0.0, 10.0, false, t);
+    }
+    assert!(!ui.scroll_end(200), "resting 180 ms: no speed left");
+    assert_eq!(offset.get(), 30.0);
+    assert!(!ui.scroll_end(210), "and only once");
 }

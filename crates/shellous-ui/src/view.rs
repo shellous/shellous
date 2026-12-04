@@ -11,12 +11,14 @@ use std::hash::Hash;
 use std::rc::{Rc, Weak};
 
 use shellous_reactive::{Owner, ReadSignal, Signal, create_root, effect, signal, untrack};
+use shellous_image::{Fit, Image};
 use shellous_text::Font;
-use shellous_types::{Corner, Rgba};
+use shellous_types::{Corner, KeyEvent, Rgba};
 
 use crate::bind::{Bind, Convert, IntoBind, Source};
 use crate::style::{Align, AlignSelf, Corners, Direction, Insets, Justify, LayoutStyle, Length};
-use crate::tree::{ClickHandler, Content, HoverHandler, NodeId, Slot, Text, Tree, slot};
+use crate::anim::{Spring, Transition};
+use crate::tree::{Content, Handlers, ImageContent, NodeId, ScrollEvent, Slot, Text, Tree, Visible, slot};
 
 /// Something that can be built into nodes.
 pub trait View: 'static {
@@ -147,11 +149,18 @@ struct Props {
     font_size: Option<Bind<f32>>,
     fillet: Option<Corner>,
     color: Option<Bind<Rgba>>,
+    image: Option<Bind<Option<Image>>>,
+    fit: Option<Bind<Fit>>,
+    clip: bool,
+    scroll_x: Option<Signal<f32>>,
+    scroll_y: Option<Signal<f32>>,
+    reveal: Option<Bind<bool>>,
 }
 
 /// A node: a box that lays out children, paints a background and border
-/// and reacts to the pointer, or a text leaf. Built by [`row`], [`column`],
-/// [`zstack`], [`rect`], [`fillet`], [`spacer`] and [`text`].
+/// and reacts to the pointer, or a text or image leaf. Built by [`row`],
+/// [`column`], [`zstack`], [`rect`], [`fillet`], [`spacer`], [`text`] and
+/// [`image`].
 ///
 /// Every setter takes a plain value, a signal, a memo or a closure; most
 /// also take an animated value ([`animated`](crate::animated)):
@@ -174,21 +183,19 @@ struct Props {
 /// ```
 pub struct Element {
     style: LayoutStyle,
-    is_text: bool,
+    leaf: Leaf,
     props: Box<Props>,
     children: Vec<Box<dyn AnyView>>,
-    on_click: Option<ClickHandler>,
-    on_hover: Option<HoverHandler>,
+    handlers: Handlers,
 }
 
 fn element(direction: Direction) -> Element {
     Element {
         style: LayoutStyle { direction, ..LayoutStyle::default() },
-        is_text: false,
+        leaf: Leaf::None,
         props: Box::default(),
         children: Vec::new(),
-        on_click: None,
-        on_hover: None,
+        handlers: Handlers::default(),
     }
 }
 
@@ -256,9 +263,38 @@ pub fn spacer() -> Element {
 /// ```
 pub fn text<M>(content: impl IntoBind<String, M>) -> Element {
     let mut element = element(Direction::Column);
-    element.is_text = true;
+    element.leaf = Leaf::Text;
     element.props.text = Some(content.into_bind());
     element
+}
+
+/// An image, by default covering its box ([`Element::fit`] changes that),
+/// with the box's corner radii, under its border and over its background.
+/// Without a size it takes the image's: one logical pixel per image pixel.
+///
+/// `src` is an [`Image`], an `Option<Image>` (`None` draws nothing), a
+/// signal or a closure. Switching to an image of the same size only
+/// repaints; nothing is laid out again.
+///
+/// ```no_run
+/// # use shellous_reactive::signal;
+/// # use shellous_ui::{Image, image};
+/// let wallpaper = signal(Image::open("wall.jpg").ok());
+/// let view = image(wallpaper).size(320, 180).radius(12);
+/// ```
+pub fn image<M>(src: impl IntoBind<Option<Image>, M>) -> Element {
+    let mut element = element(Direction::Column);
+    element.leaf = Leaf::Image;
+    element.props.image = Some(src.into_bind());
+    element
+}
+
+/// What kind of leaf an element is, if any.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Leaf {
+    None,
+    Text,
+    Image,
 }
 
 macro_rules! setter {
@@ -368,19 +404,156 @@ impl Element {
         color: Rgba
     );
 
+    // Image. Only affects `image(..)` nodes.
+
+    setter!(
+        /// How the image fills its box (default [`Fit::Cover`]). A change
+        /// only repaints.
+        fit: Fit
+    );
+
     // Input.
 
     /// Called on left click (press) inside this node, unless a child with
     /// its own handler took it.
     pub fn on_click(mut self, f: impl Fn() + 'static) -> Self {
-        self.on_click = Some(Rc::new(f));
+        self.handlers.on_click = Some(Rc::new(f));
         self
     }
 
     /// Called with `true` when the pointer enters this node and `false` when
     /// it leaves. Entering a child keeps the parent hovered.
     pub fn on_hover(mut self, f: impl Fn(bool) + 'static) -> Self {
-        self.on_hover = Some(Rc::new(f));
+        self.handlers.on_hover = Some(Rc::new(f));
+        self
+    }
+
+    /// Called with keys typed while this surface has keyboard focus (see
+    /// `KeyboardInteractivity` on the surface). Return true when the key was
+    /// used: it then goes no further. Keys reach handlers children first,
+    /// later siblings before earlier ones, the root last.
+    ///
+    /// Presses, repeats and releases all arrive; most handlers act on
+    /// [`KeyEvent::is_down`] only:
+    ///
+    /// ```
+    /// # use shellous_reactive::signal;
+    /// # use shellous_ui::{Keysym, row};
+    /// let selected = signal(0usize);
+    /// let grid = row().on_key(move |key| {
+    ///     if !key.is_down() {
+    ///         return false;
+    ///     }
+    ///     match key.keysym {
+    ///         Keysym::Left | Keysym::h => selected.update(|i| *i = i.saturating_sub(1)),
+    ///         Keysym::Right | Keysym::l => selected.update(|i| *i += 1),
+    ///         _ => return false,
+    ///     }
+    ///     true
+    /// });
+    /// ```
+    pub fn on_key(mut self, f: impl Fn(&KeyEvent) -> bool + 'static) -> Self {
+        self.handlers.on_key = Some(Rc::new(f));
+        self
+    }
+
+    /// Called when the wheel or touchpad scrolls over this node, before
+    /// anything inside a scrolling ancestor moves. Return true when used:
+    /// it then goes no further. Nodes deeper in the tree get it first.
+    ///
+    /// ```
+    /// # use shellous_reactive::signal;
+    /// # use shellous_ui::{row, text};
+    /// let volume = signal(50i32);
+    /// let widget = row()
+    ///     .on_scroll(move |s| {
+    ///         volume.update(|v| *v = (*v - s.dy.signum() as i32 * 5).clamp(0, 100));
+    ///         true
+    ///     })
+    ///     .child(text(move || format!("{}%", volume.get())));
+    /// ```
+    pub fn on_scroll(mut self, f: impl Fn(&ScrollEvent) -> bool + 'static) -> Self {
+        self.handlers.on_scroll = Some(Rc::new(f));
+        self
+    }
+
+    /// Called with where this node is relative to what can be seen: whether
+    /// it is on screen or near it (inside a scrolling or clipping box, or on
+    /// the surface), and its size in buffer pixels. Called after the frame
+    /// that changed either, and once after the first frame.
+    ///
+    /// For loading things only while they could be seen, at the size they
+    /// are shown at:
+    ///
+    /// ```
+    /// # use shellous_reactive::signal;
+    /// # use shellous_types::Size;
+    /// # use shellous_ui::image;
+    /// let wanted = signal(None::<Size>);
+    /// let thumb = image(None).size(224, 126).on_visible(move |v| wanted.set(v.near.then_some(v.size)));
+    /// // A worker decodes the file at `wanted` while it is `Some`, and the
+    /// // image is dropped (freeing it) when it turns `None`.
+    /// ```
+    pub fn on_visible(mut self, f: impl Fn(Visible) + 'static) -> Self {
+        self.handlers.on_visible = Some(Rc::new(f));
+        self
+    }
+
+    // Clipping and scrolling.
+
+    /// Draws the children only inside this box (a rectangle: rounded
+    /// corners do not clip). Clipped-out parts take no clicks either, and
+    /// children entirely outside cost nothing to draw.
+    pub fn clip(mut self) -> Self {
+        self.props.clip = true;
+        self
+    }
+
+    /// Scrolls the children vertically, `offset` logical pixels from the
+    /// top. The wheel and touchpad move it; set it yourself to scroll
+    /// (it is kept within range when drawn). Changes glide to the new
+    /// value. The children are clipped to this box.
+    ///
+    /// Give the box a height (`fill()`, `pct`, pixels): on the axis it
+    /// scrolls, its content takes no room, so a long list never makes the
+    /// box (or its parent) grow. The children keep their natural height.
+    /// Nested scrolling boxes hand the wheel outward once they reach an end.
+    ///
+    /// ```
+    /// # use shellous_reactive::signal;
+    /// # use shellous_ui::{column, fill, text};
+    /// let offset = signal(0.0);
+    /// let list = column()
+    ///     .height(fill())
+    ///     .scroll_y(offset)
+    ///     .children((0..100).map(|i| text(format!("item {i}"))));
+    /// ```
+    pub fn scroll_y(mut self, offset: Signal<f32>) -> Self {
+        self.props.scroll_y = Some(offset);
+        self
+    }
+
+    /// Scrolls the children horizontally; see [`Element::scroll_y`]. A
+    /// box that scrolls only sideways also takes the vertical wheel.
+    pub fn scroll_x(mut self, offset: Signal<f32>) -> Self {
+        self.props.scroll_x = Some(offset);
+        self
+    }
+
+    /// While `when` is true, the nearest scrolling ancestor moves to show
+    /// this node whenever `when` turns true: as little as needed, keeping
+    /// the ancestor's padding as a margin. For keyboard selection:
+    ///
+    /// ```
+    /// # use shellous_reactive::signal;
+    /// # use shellous_ui::{column, fill, rect};
+    /// let (offset, selected) = (signal(0.0), signal(0usize));
+    /// let list = column().height(fill()).scroll_y(offset).children(
+    ///     (0..100).map(|i| rect().height(40).scroll_into_view(move || selected.get() == i)),
+    /// );
+    /// ```
+    pub fn scroll_into_view<M>(mut self, when: impl IntoBind<bool, M>) -> Self {
+        self.props.reveal = Some(when.into_bind());
         self
     }
 
@@ -399,9 +572,13 @@ impl Element {
 
 impl View for Element {
     fn build(self, cx: &mut BuildCx) -> NodeId {
-        let Self { style, is_text, props, children, on_click, on_hover } = self;
-        let content = if is_text { Content::Text(Text::default()) } else { Content::Box };
-        let id = cx.with_tree(|t| t.create(style, content, on_click, on_hover)).expect("tree alive while building");
+        let Self { style, leaf, props, children, handlers } = self;
+        let content = match leaf {
+            Leaf::None => Content::Box,
+            Leaf::Text => Content::Text(Text::default()),
+            Leaf::Image => Content::Image(ImageContent::default()),
+        };
+        let id = cx.with_tree(|t| t.create(style, content, handlers)).expect("tree alive while building");
 
         let Props {
             width,
@@ -424,6 +601,12 @@ impl View for Element {
             font_size,
             fillet,
             color,
+            image,
+            fit,
+            clip,
+            scroll_x,
+            scroll_y,
+            reveal,
         } = *props;
 
         macro_rules! animatable {
@@ -469,6 +652,35 @@ impl View for Element {
         if let Some(bind) = text {
             cx.bind_plain(id, bind, Tree::set_text);
         }
+        if let Some(bind) = image {
+            cx.bind_plain(id, bind, Tree::set_image);
+        }
+        if let Some(bind) = fit {
+            cx.bind_plain(id, bind, Tree::set_fit);
+        }
+        if clip {
+            cx.with_tree(|t| t.update_paint(id, |p| p.clip = true));
+        }
+        // The offset glides to each new value, so wheel notches and jumps
+        // to a selection move smoothly. Touchpad scrolls and flings set the
+        // shown offset themselves first (`Tree::scroll_by`, `Tree::fling`),
+        // so this finds nothing left to animate for them.
+        let glide = Some(Transition::Spring(Spring::snappy()));
+        if let Some(offset) = scroll_x {
+            cx.with_tree(|t| t.set_scroll_axis(id, true, offset));
+            let mut bind: Bind<f32> = offset.into_bind();
+            bind.transition = glide;
+            cx.bind_slot::<slot::ScrollX>(id, bind);
+        }
+        if let Some(offset) = scroll_y {
+            cx.with_tree(|t| t.set_scroll_axis(id, false, offset));
+            let mut bind: Bind<f32> = offset.into_bind();
+            bind.transition = glide;
+            cx.bind_slot::<slot::ScrollY>(id, bind);
+        }
+        if let Some(bind) = reveal {
+            cx.bind_plain(id, bind, Tree::set_reveal);
+        }
 
         if !children.is_empty() {
             let ids: Vec<NodeId> = children.into_iter().map(|c| c.build_boxed(cx)).collect();
@@ -490,7 +702,7 @@ pub struct Dynamic {
 impl View for Dynamic {
     fn build(self, cx: &mut BuildCx) -> NodeId {
         let id = cx
-            .with_tree(|t| t.create(LayoutStyle::default(), Content::Fragment, None, None))
+            .with_tree(|t| t.create(LayoutStyle::default(), Content::Fragment, Handlers::default()))
             .expect("tree alive while building");
         (self.setup)(cx, id);
         id
@@ -614,7 +826,6 @@ where
     K: Eq + Hash + 'static,
     V: View,
 {
-
     let items = items.into_bind();
     Dynamic {
         setup: Box::new(move |cx, fragment| {

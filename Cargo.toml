@@ -8,20 +8,24 @@ edition = "2024"
 license = "Apache-2.0"
 
 [workspace.dependencies]
-shellous-wayland    = { path = "crates/shellous-wayland" }
+shellous-wayland    = { path = "crates/shellous-wayland", default-features = false }
 shellous-gfx        = { path = "crates/shellous-gfx" }
 shellous-types      = { path = "crates/shellous-types" }
 shellous-reactive   = { path = "crates/shellous-reactive" }
 shellous-ui         = { path = "crates/shellous-ui" }
 shellous-text       = { path = "crates/shellous-text" }
-shellous-compositor = { path = "crates/shellous-compositor" }
+shellous-compositor = { path = "crates/shellous-compositor", default-features = false }
 shellous-service    = { path = "crates/shellous-service" }
 shellous-battery    = { path = "crates/shellous-battery" }
+shellous-ipc        = { path = "crates/shellous-ipc" }
+shellous-image      = { path = "crates/shellous-image", default-features = false }
 
 # event loop
 calloop = "0.14.5"
 # kernel uevents (netlink) for the battery service
 rustix  = { version = "1.1.6", default-features = false, features = ["std", "net"] }
+# glibc tuning (mallopt) so worker threads give freed decode buffers back
+libc    = "0.2.191"
 
 # wayland
 wayland-client        = "0.31.15"
@@ -29,15 +33,28 @@ wayland-backend       = { version = "0.3.17", features = ["client_system"] }
 wayland-egl           = "0.32.11"
 wayland-protocols     = { version = "0.32.13", features = ["client", "staging", "unstable"] }
 wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
+# code for protocols not in wayland-protocols (Hyprland global shortcuts)
+wayland-scanner       = "0.31.11"
+
+# keyboard: libxkbcommon, dlopen'ed at runtime like libEGL; keysym names
+xkbcommon-dl = "0.4.2"
+xkeysym      = "0.2.1"
 
 # graphics
 khronos-egl       = { version = "6.0.0", features = ["dynamic"] }
 raw-window-handle = { version = "0.6.2", features = ["std"] }
 
+# images: decoding (JPEG, PNG, WebP) and downscaling
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+# JPEG decoding at reduced scale (IDCT 1/2, 1/4, 1/8) for thumbnails; zune-jpeg (in `image`) cannot
+jpeg-decoder = { version = "0.3.2", default-features = false }
+
 # utilities
 # compositor IPC (Hyprland JSON replies)
 serde              = { version = "1.0.229", features = ["derive"] }
 serde_json         = "1.0.151"
+# fast hashing for internal keys (glyph cache, display-list change detection)
+rustc-hash         = "2"
 slotmap            = "1.1.1"
 # text: lazy font parsing, shaping (GPOS kerning, ligatures) and rasterization
 swash              = "0.2.10"
@@ -65,3 +82,17 @@ strip         = true
 # keeps debug builds usable (text layout and GL-side CPU work are painfully slow at opt-level 0)
 [profile.dev]
 opt-level = 1
+
+# image decoding is 3-4x slower at opt-level 1; build the decoders optimized
+[profile.dev.package.image]
+opt-level = 3
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.image-webp]
+opt-level = 3
+[profile.dev.package.jpeg-decoder]
+opt-level = 3
+[profile.dev.package.fdeflate]
+opt-level = 3

@@ -35,6 +35,42 @@ impl From<ToplevelConfig> for SurfaceConfig {
     }
 }
 
+/// Anything a surface can be created from: a config, or a builder that is
+/// validated on the way.
+pub trait IntoSurfaceConfig {
+    fn into_surface_config(self) -> Result<SurfaceConfig, WaylandError>;
+}
+
+impl IntoSurfaceConfig for SurfaceConfig {
+    fn into_surface_config(self) -> Result<SurfaceConfig, WaylandError> {
+        Ok(self)
+    }
+}
+
+impl IntoSurfaceConfig for LayerConfig {
+    fn into_surface_config(self) -> Result<SurfaceConfig, WaylandError> {
+        Ok(self.into())
+    }
+}
+
+impl IntoSurfaceConfig for ToplevelConfig {
+    fn into_surface_config(self) -> Result<SurfaceConfig, WaylandError> {
+        Ok(self.into())
+    }
+}
+
+impl IntoSurfaceConfig for LayerConfigBuilder {
+    fn into_surface_config(self) -> Result<SurfaceConfig, WaylandError> {
+        Ok(self.build()?.into())
+    }
+}
+
+impl IntoSurfaceConfig for ToplevelConfigBuilder {
+    fn into_surface_config(self) -> Result<SurfaceConfig, WaylandError> {
+        Ok(self.build()?.into())
+    }
+}
+
 // Layer surfaces (zwlr_layer_shell_v1): bars, panels, overlays.
 
 pub struct LayerConfig {

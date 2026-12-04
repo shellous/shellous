@@ -16,18 +16,20 @@
 //! Steady-state frames allocate nothing: layout, painting and damage reuse
 //! buffers kept on the tree.
 
-use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+use rustc_hash::FxHasher;
 use shellous_gfx::Quad;
+use shellous_image::{Fit, Image};
 use shellous_text::{Font, TextLayout, default_font, with_atlas};
-use shellous_types::{Corner, Rect, Rgba, Size};
+use shellous_reactive::Signal;
+use shellous_types::{Corner, KeyEvent, Rect, Rgba, Size};
 use slotmap::{SlotMap, new_key_type};
 
-use crate::anim::{Interpolate, Running, Transition, Vec4};
+use crate::anim::{Easing, Interpolate, Running, Transition, Vec4};
 use crate::layout::{Bounds, Child, content_size, place_children_into};
 use crate::style::{Corners, LayoutStyle};
 
@@ -49,6 +51,11 @@ pub(crate) struct Paint {
     pub(crate) opacity: f32,
     /// Offset applied to this node and its children after layout.
     pub(crate) translate: (f32, f32),
+    /// Children are drawn only inside this node's box.
+    pub(crate) clip: bool,
+    /// How far the children are scrolled, logical pixels: they move by
+    /// minus this. Clamped to the scroll range when drawn.
+    pub(crate) scroll: (f32, f32),
 }
 
 impl Default for Paint {
@@ -61,6 +68,8 @@ impl Default for Paint {
             border_color: Rgba::TRANSPARENT,
             opacity: 1.0,
             translate: (0.0, 0.0),
+            clip: false,
+            scroll: (0.0, 0.0),
         }
     }
 }
@@ -84,9 +93,18 @@ impl Default for Text {
     }
 }
 
+/// An image leaf's props.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ImageContent {
+    /// `None`: draws nothing (yet), and measures as an empty box.
+    pub(crate) image: Option<Image>,
+    pub(crate) fit: Fit,
+}
+
 pub(crate) enum Content {
     Box,
     Text(Text),
+    Image(ImageContent),
     /// No box of its own: layout and painting treat its children as
     /// children of its parent. Holds the dynamic part of `show`/`each`.
     Fragment,
@@ -94,6 +112,93 @@ pub(crate) enum Content {
 
 pub(crate) type ClickHandler = Rc<dyn Fn()>;
 pub(crate) type HoverHandler = Rc<dyn Fn(bool)>;
+pub(crate) type KeyHandler = Rc<dyn Fn(&KeyEvent) -> bool>;
+pub(crate) type ScrollHandler = Rc<dyn Fn(&ScrollEvent) -> bool>;
+pub(crate) type VisibleHandler = Rc<dyn Fn(Visible)>;
+
+/// What a node does with input.
+#[derive(Default, Clone)]
+pub(crate) struct Handlers {
+    pub(crate) on_click: Option<ClickHandler>,
+    pub(crate) on_hover: Option<HoverHandler>,
+    pub(crate) on_key: Option<KeyHandler>,
+    pub(crate) on_scroll: Option<ScrollHandler>,
+    pub(crate) on_visible: Option<VisibleHandler>,
+}
+
+/// A scroll wheel turn or touchpad swipe over a node (see
+/// [`Element::on_scroll`](crate::Element::on_scroll)).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScrollEvent {
+    /// Horizontal amount: positive scrolls right (content moves left).
+    pub dx: f32,
+    /// Vertical amount: positive scrolls down (content moves up).
+    pub dy: f32,
+    /// From a mouse wheel, which turns in notches: 15 per notch. Otherwise
+    /// (touchpad, trackpoint) logical pixels of finger motion.
+    pub wheel: bool,
+}
+
+/// Where a node is relative to what can be seen (see
+/// [`Element::on_visible`](crate::Element::on_visible)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Visible {
+    /// On screen or close to it: within half the visible area's size of it
+    /// (the clipping ancestor's box, or the surface). It turns false only
+    /// past twice that size, so scrolling back and forth near the edge does
+    /// not flip it.
+    pub near: bool,
+    /// The node's size in buffer pixels (its layout size times the surface
+    /// scale): the size to decode an image at to show it sharply.
+    pub size: Size,
+}
+
+/// How far around the visible area a node counts as near, in multiples
+/// of the area's size: entering, and leaving.
+const NEAR_ENTER: f32 = 0.5;
+const NEAR_LEAVE: f32 = 2.0;
+
+/// Works out `node`'s [`Visible`] after it was painted with `ctx`, and
+/// queues `id` if it changed.
+fn note_visibility(node: &mut Node, id: NodeId, ctx: PaintCtx, scale: f32, viewport_px: Size, changes: &mut Vec<NodeId>) {
+    let v = node.visual;
+    let (x0, y0, x1, y1) = (v.x * scale, v.y * scale, (v.x + v.w) * scale, (v.y + v.h) * scale);
+    let area = ctx.clip.unwrap_or([0.0, 0.0, viewport_px.width as f32, viewport_px.height as f32]);
+    let (aw, ah) = ((area[2] - area[0]).max(1.0), (area[3] - area[1]).max(1.0));
+    // Gap between the node and the area on each axis; 0 where they overlap.
+    let gap_x = (area[0] - x1).max(x0 - area[2]).max(0.0);
+    let gap_y = (area[1] - y1).max(y0 - area[3]).max(0.0);
+    let within = |m: f32| gap_x <= aw * m && gap_y <= ah * m;
+    let was_near = node.visible.is_some_and(|v| v.near);
+    let near = if was_near { within(NEAR_LEAVE) } else { within(NEAR_ENTER) };
+    let size = Size::new((v.w * scale).round() as u32, (v.h * scale).round() as u32);
+    let visible = Some(Visible { near, size });
+    if node.visible != visible {
+        node.visible = visible;
+        changes.push(id);
+    }
+}
+
+/// One notch of a mouse wheel, in the units the compositor reports.
+pub(crate) const WHEEL_NOTCH: f32 = 15.0;
+
+/// The offsets a scrolling node follows, per axis: signals the view owns.
+/// The tree reads them and asks for writes; it never writes them itself
+/// (the binding would re-enter the tree).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Scroll {
+    pub(crate) x: Option<Signal<f32>>,
+    pub(crate) y: Option<Signal<f32>>,
+}
+
+impl Scroll {
+    fn any(&self) -> bool {
+        self.x.is_some() || self.y.is_some()
+    }
+}
+
+/// A scroll offset to set, after the tree is released.
+pub(crate) type ScrollWrite = (Signal<f32>, f32);
 
 /// What a node drew last frame, to detect changes.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -112,9 +217,12 @@ struct PaintCtx {
     offset: (f32, f32),
     /// Accumulated opacity of the ancestors.
     opacity: f32,
+    /// Intersection of the clipping ancestors' boxes, buffer pixels
+    /// `x0, y0, x1, y1`. `None`: not clipped.
+    clip: Option<[f32; 4]>,
 }
 
-const ROOT_CTX: PaintCtx = PaintCtx { origin: (0.0, 0.0), offset: (0.0, 0.0), opacity: 1.0 };
+const ROOT_CTX: PaintCtx = PaintCtx { origin: (0.0, 0.0), offset: (0.0, 0.0), opacity: 1.0, clip: None };
 
 pub(crate) struct Node {
     parent: Option<NodeId>,
@@ -140,8 +248,16 @@ pub(crate) struct Node {
     /// Painted at least once. Until then animated props apply instantly,
     /// so a freshly built view does not animate in from defaults.
     ready: bool,
-    pub(crate) on_click: Option<ClickHandler>,
-    pub(crate) on_hover: Option<HoverHandler>,
+    pub(crate) handlers: Handlers,
+    /// Scrolls its children: the offsets it follows.
+    scroll: Scroll,
+    /// How far the children can scroll: how much they overflow the box.
+    scroll_max: (f32, f32),
+    /// Its nearest scrolling ancestor keeps it in view (see
+    /// [`Tree::set_reveal`]).
+    reveal: bool,
+    /// What its `on_visible` handler was last told.
+    visible: Option<Visible>,
 }
 
 /// What changed on screen since the last frame, in buffer pixels.
@@ -177,6 +293,10 @@ pub struct UiStats {
     pub patches: u64,
     /// Times the tree went from clean to dirty and asked for a redraw.
     pub invalidations: u64,
+    /// Frames after which where the view takes input may have changed:
+    /// layouts, rebuilds, and patches that moved nodes or changed whether
+    /// they paint. Color and opacity changes do not count.
+    pub input_changes: u64,
     /// Quads in the current display list.
     pub quads: usize,
 }
@@ -208,8 +328,18 @@ pub(crate) struct Tree {
     invalidate: Option<Rc<dyn Fn()>>,
     /// Inside `prepare`: changes made here are drawn by this same frame.
     preparing: bool,
-    /// A layout pass ran since the last `take_layout_moved`.
+    /// Nodes that just asked to be scrolled into view.
+    reveal_pending: Vec<NodeId>,
+    /// Scroll offsets to set once the tree is released.
+    scroll_writes: Vec<ScrollWrite>,
+    /// Nodes whose [`Visible`] changed in the last paint.
+    visible_changes: Vec<NodeId>,
+    /// Nodes may have moved (layout, translate, scroll) since the last
+    /// `take_layout_moved`.
     layout_moved: bool,
+    /// A paint change since the last frame affects where the view takes
+    /// input (see [`input_props`]).
+    input_dirty: bool,
     // Reused buffers, so steady-state frames do not allocate.
     scratch_ids: Vec<NodeId>,
     scratch_children: Vec<Child>,
@@ -236,6 +366,10 @@ impl Tree {
             invalidate: None,
             preparing: false,
             layout_moved: false,
+            input_dirty: false,
+            reveal_pending: Vec::new(),
+            scroll_writes: Vec::new(),
+            visible_changes: Vec::new(),
             scratch_ids: Vec::new(),
             scratch_children: Vec::new(),
             scratch_frames: Vec::new(),
@@ -267,8 +401,7 @@ impl Tree {
         &mut self,
         style: LayoutStyle,
         content: Content,
-        on_click: Option<ClickHandler>,
-        on_hover: Option<HoverHandler>,
+        handlers: Handlers,
     ) -> NodeId {
         self.nodes.insert(Node {
             parent: None,
@@ -285,8 +418,11 @@ impl Tree {
             ctx: ROOT_CTX,
             queued: false,
             ready: false,
-            on_click,
-            on_hover,
+            handlers,
+            scroll: Scroll::default(),
+            scroll_max: (0.0, 0.0),
+            reveal: false,
+            visible: None,
         })
     }
 
@@ -391,6 +527,7 @@ impl Tree {
         if paint == node.paint {
             return false;
         }
+        self.input_dirty |= input_props(&paint) != input_props(&node.paint);
         node.paint = paint;
         self.queue_patch(id);
         self.wake(was_clean);
@@ -443,6 +580,45 @@ impl Tree {
         true
     }
 
+    fn image_mut(&mut self, id: NodeId) -> Option<&mut ImageContent> {
+        match self.nodes.get_mut(id).map(|n| &mut n.content) {
+            Some(Content::Image(image)) => Some(image),
+            _ => None,
+        }
+    }
+
+    /// Changes what an image node shows. Repaints only, unless the new
+    /// image's size differs: then it is measured again too.
+    pub(crate) fn set_image(&mut self, id: NodeId, image: Option<Image>) -> bool {
+        let was_clean = self.is_clean();
+        let Some(content) = self.image_mut(id) else { return false };
+        if content.image == image {
+            return false;
+        }
+        let resized = content.image.as_ref().map(Image::size) != image.as_ref().map(Image::size);
+        content.image = image;
+        if resized {
+            self.mark_layout(id);
+        } else {
+            self.queue_patch(id);
+        }
+        self.wake(was_clean);
+        true
+    }
+
+    /// How an image fills its box: repaints only.
+    pub(crate) fn set_fit(&mut self, id: NodeId, fit: Fit) -> bool {
+        let was_clean = self.is_clean();
+        let Some(content) = self.image_mut(id) else { return false };
+        if content.fit == fit {
+            return false;
+        }
+        content.fit = fit;
+        self.queue_patch(id);
+        self.wake(was_clean);
+        true
+    }
+
     /// Text color: repaints only.
     pub(crate) fn set_text_color(&mut self, id: NodeId, color: Rgba) -> bool {
         let was_clean = self.is_clean();
@@ -454,6 +630,186 @@ impl Tree {
         self.queue_patch(id);
         self.wake(was_clean);
         true
+    }
+
+    /// Makes `id` scroll its children on one axis, following `offset`.
+    pub(crate) fn set_scroll_axis(&mut self, id: NodeId, horizontal: bool, offset: Signal<f32>) {
+        let was_clean = self.is_clean();
+        let Some(node) = self.nodes.get_mut(id) else { return };
+        if horizontal {
+            node.scroll.x = Some(offset);
+        } else {
+            node.scroll.y = Some(offset);
+        }
+        // It measures differently now, and clips its children.
+        self.mark_layout(id);
+        self.rebuild = true;
+        self.wake(was_clean);
+    }
+
+    /// Whether `id`'s nearest scrolling ancestor keeps it in view. Turning
+    /// it on scrolls there on the next frame, after layout.
+    pub(crate) fn set_reveal(&mut self, id: NodeId, reveal: bool) -> bool {
+        let was_clean = self.is_clean();
+        let Some(node) = self.nodes.get_mut(id) else { return false };
+        if node.reveal == reveal {
+            return false;
+        }
+        node.reveal = reveal;
+        if reveal {
+            self.reveal_pending.push(id);
+            // Nothing else may be dirty: still prepare a frame for it.
+            self.rebuild = true;
+            self.wake(was_clean);
+        }
+        true
+    }
+
+    /// Scrolls `id` by `event`, if it scrolls and is not already at the end
+    /// that way. The new offsets are queued (see
+    /// [`Tree::take_scroll_writes`]). Returns whether it moved.
+    pub(crate) fn scroll_by(&mut self, id: NodeId, event: &ScrollEvent) -> bool {
+        let Some(node) = self.nodes.get(id) else { return false };
+        let Scroll { x, y } = node.scroll;
+        let (mut dx, mut dy) = (event.dx, event.dy);
+        // A wheel turns vertically: it scrolls a horizontal-only box sideways.
+        if x.is_some() && y.is_none() && dx == 0.0 {
+            (dx, dy) = (dy, 0.0);
+        }
+        // A wheel notch moves by a step that grows with the box, like GTK:
+        // about 70 px in a 600 px box, so long lists are quick to cross.
+        let step = |delta: f32, extent: f32| {
+            if event.wheel { delta / WHEEL_NOTCH * extent.max(1.0).powf(2.0 / 3.0) } else { delta }
+        };
+        let (fx, fy) = (step(dx, node.frame.w), step(dy, node.frame.h));
+        let (shown_xy, max_xy) = (node.paint.scroll, node.scroll_max);
+        let mut moved = false;
+        for (horizontal, axis, delta, max) in [(true, x, fx, max_xy.0), (false, y, fy, max_xy.1)] {
+            let Some(offset) = axis.filter(|s| s.is_alive()) else { continue };
+            if delta == 0.0 {
+                continue;
+            }
+            // Wheel notches add up toward the target; fingers move what is
+            // shown (which differs from the target mid-glide or mid-fling).
+            let shown = if horizontal { shown_xy.0 } else { shown_xy.1 };
+            let current = if event.wheel { offset.get_untracked() } else { shown }.clamp(0.0, max);
+            let next = (current + delta).clamp(0.0, max);
+            if next == current {
+                continue;
+            }
+            // Fingers move the content 1:1: no glide trailing behind them.
+            // Set now, the offset's binding then finds nothing to animate.
+            // A wheel's notches glide.
+            if !event.wheel {
+                if horizontal {
+                    self.animate_to::<slot::ScrollX>(id, next, None);
+                } else {
+                    self.animate_to::<slot::ScrollY>(id, next, None);
+                }
+            }
+            self.scroll_writes.push((offset, next));
+            moved = true;
+        }
+        moved
+    }
+
+    /// Kinetic scrolling: keeps `id`'s content moving after the fingers
+    /// left the touchpad at `vx, vy` (logical pixels per second), slowing
+    /// to a stop. It starts at the finger's speed: an ease-out over
+    /// `FLING` covers `v * FLING / 3`. Returns whether it moved.
+    pub(crate) fn fling(&mut self, id: NodeId, vx: f32, vy: f32) -> bool {
+        const FLING: Duration = Duration::from_millis(800);
+        const MIN_SPEED: f32 = 100.0;
+        let Some(node) = self.nodes.get(id) else { return false };
+        let Scroll { x, y } = node.scroll;
+        let axes = [
+            (true, x, vx, node.paint.scroll.0, node.scroll_max.0),
+            (false, y, vy, node.paint.scroll.1, node.scroll_max.1),
+        ];
+        let glide = Some(Transition::tween(FLING, Easing::EaseOut));
+        let mut moved = false;
+        for (horizontal, axis, v, shown, max) in axes {
+            let Some(offset) = axis.filter(|s| s.is_alive()) else { continue };
+            if v.abs() < MIN_SPEED {
+                continue;
+            }
+            let current = shown.clamp(0.0, max);
+            let target = (current + v * FLING.as_secs_f32() / 3.0).clamp(0.0, max);
+            if target == current {
+                continue;
+            }
+            // The offset's binding then retargets to the same value: the
+            // glide keeps its curve.
+            if horizontal {
+                self.animate_to::<slot::ScrollX>(id, target, glide);
+            } else {
+                self.animate_to::<slot::ScrollY>(id, target, glide);
+            }
+            self.scroll_writes.push((offset, target));
+            moved = true;
+        }
+        moved
+    }
+
+    /// Nodes whose [`Visible`] changed since the last call, with the new
+    /// value and their handler, to call once the tree is released.
+    pub(crate) fn take_visible_changes(&mut self, out: &mut Vec<(VisibleHandler, Visible)>) {
+        for id in self.visible_changes.drain(..) {
+            if let Some(node) = self.nodes.get(id)
+                && let (Some(handler), Some(visible)) = (&node.handlers.on_visible, node.visible)
+            {
+                out.push((Rc::clone(handler), visible));
+            }
+        }
+    }
+
+    /// Offsets to write into the scroll signals, now that the tree may be
+    /// released: from [`Tree::scroll_by`], [`Tree::fling`] and scrolling
+    /// into view.
+    pub(crate) fn take_scroll_writes(&mut self, out: &mut Vec<ScrollWrite>) {
+        out.append(&mut self.scroll_writes);
+    }
+
+    /// Scrolls the nearest scrolling ancestor of each node that asked, so
+    /// the node is in view: as little as possible, keeping the ancestor's
+    /// padding as a margin. Needs layout to be up to date.
+    fn reveal_nodes(&mut self) {
+        for i in 0..self.reveal_pending.len() {
+            let id = self.reveal_pending[i];
+            if !self.nodes.get(id).is_some_and(|n| n.reveal) {
+                continue;
+            }
+            // Position relative to the scrolling ancestor's content origin.
+            let Some(node) = self.nodes.get(id) else { continue };
+            let (mut x, mut y, w, h) = (node.frame.x, node.frame.y, node.frame.w, node.frame.h);
+            let mut parent = node.parent;
+            while let Some(ancestor) = parent.and_then(|p| self.nodes.get(p)) {
+                if ancestor.scroll.any() {
+                    break;
+                }
+                x += ancestor.frame.x;
+                y += ancestor.frame.y;
+                parent = ancestor.parent;
+            }
+            let Some(scroller) = parent.and_then(|p| self.nodes.get(p)) else { continue };
+            let pad = scroller.style.padding;
+            let (frame, max) = (scroller.frame, scroller.scroll_max);
+            let mut want = |axis: Option<Signal<f32>>, start: f32, len: f32, before: f32, after: f32, view: f32, max: f32| {
+                let Some(offset) = axis.filter(|s| s.is_alive()) else { return };
+                let current = offset.get_untracked().clamp(0.0, max);
+                let (lo, hi) = (start - before, start + len + after - view);
+                // The far edge first, so a node taller than the box shows its start.
+                let next = if hi > current { hi } else { current };
+                let next = if lo < next { lo } else { next };
+                let next = next.clamp(0.0, max);
+                if next != current {
+                    self.scroll_writes.push((offset, next));
+                }
+            };
+            want(scroller.scroll.x, x, w, pad.left, pad.right, frame.w, max.0);
+            want(scroller.scroll.y, y, h, pad.top, pad.bottom, frame.h, max.1);
+        }
+        self.reveal_pending.clear();
     }
 
     /// Moves an animatable prop toward `target`. With a transition, and the
@@ -588,11 +944,16 @@ impl Tree {
             self.stats.layouts += 1;
             self.arrange(root, Bounds::new(0.0, 0.0, viewport.width as f32, viewport.height as f32));
         }
+        if !self.reveal_pending.is_empty() {
+            self.reveal_nodes();
+        }
 
         self.damage.clear();
         let mut atlas_reset = false;
         if !self.rebuild && !self.patch.is_empty() {
             self.stats.patches += 1;
+            // Translates and scrolling move nodes too.
+            self.layout_moved = true;
             let patch = std::mem::take(&mut self.patch);
             for &id in &patch {
                 if self.nodes.get(id).is_some_and(|n| n.queued) && !self.patch_node(id) {
@@ -612,7 +973,12 @@ impl Tree {
         if self.rebuild {
             self.rebuild = false;
             self.stats.rebuilds += 1;
-            self.damage.clear();
+            self.layout_moved = true;
+            // Structure or layout may have changed.
+            self.input_dirty = true;
+            // Damage from patches that ran before this fallback stays: those
+            // nodes already recorded their new output, so the rebuild sees
+            // them unchanged and would not damage them again.
             atlas_reset = self.rebuild_display_list(root);
         }
         let viewport_px = buffer_size(viewport, scale);
@@ -620,6 +986,9 @@ impl Tree {
             add_damage(&mut self.damage, viewport_px, Some(self.removed[i]));
         }
         self.removed.clear();
+        if std::mem::take(&mut self.input_dirty) {
+            self.stats.input_changes += 1;
+        }
         self.atlas_generation = with_atlas(|a| a.generation());
         self.stats.quads = self.quads.len();
         self.preparing = false;
@@ -643,6 +1012,7 @@ impl Tree {
                 damage: &mut self.damage,
                 viewport_px,
                 atlas_full: &mut atlas_full,
+                visible_changes: &mut self.visible_changes,
             };
             painter.paint(root, ROOT_CTX);
             if !atlas_full {
@@ -686,13 +1056,16 @@ impl Tree {
         node.visual = visual;
         node.ctx = ctx;
         node.ready = true;
+        if node.handlers.on_visible.is_some() {
+            note_visibility(node, id, ctx, scale, viewport_px, &mut self.visible_changes);
+        }
         if drawn != node.drawn {
             add_damage(&mut self.damage, viewport_px, node.drawn.map(|d| d.bbox));
             add_damage(&mut self.damage, viewport_px, drawn.map(|d| d.bbox));
             node.drawn = drawn;
         }
 
-        let child_ctx = child_ctx(node, ctx);
+        let child_ctx = child_ctx(node, ctx, scale);
         for i in 0..self.nodes[id].children.len() {
             let child = self.nodes[id].children[i];
             if self.nodes[child].ctx != child_ctx && !self.patch_subtree(child, child_ctx) {
@@ -724,17 +1097,27 @@ impl Tree {
         self.stats.measured += 1;
 
         let style = node.style;
-        let size = if matches!(node.content, Content::Text(_)) {
-            let (w, h) = self.text_size(id);
+        let scroll = node.scroll;
+        let is_text = matches!(node.content, Content::Text(_));
+        let image_size = match &node.content {
+            // An image's natural size: one logical pixel per image pixel.
+            Content::Image(c) => Some(c.image.as_ref().map_or((0.0, 0.0), |i| (i.width() as f32, i.height() as f32))),
+            _ => None,
+        };
+        let leaf = if is_text { Some(self.text_size(id)) } else { image_size };
+        let size = if let Some((w, h)) = leaf {
             let (pw, ph) = content_size(&style, &[]);
             (w + pw, h + ph)
         } else {
             let (ids_base, child_base) = (self.scratch_ids.len(), self.scratch_children.len());
             self.push_child_specs(id);
-            let size = content_size(&style, &self.scratch_children[child_base..]);
+            let (w, h) = content_size(&style, &self.scratch_children[child_base..]);
             self.scratch_children.truncate(child_base);
             self.scratch_ids.truncate(ids_base);
-            size
+            // On an axis it scrolls, the content does not count: the box is
+            // as big as it is given (fill, pct, px), never as the list.
+            let p = style.padding;
+            (if scroll.x.is_some() { p.left + p.right } else { w }, if scroll.y.is_some() { p.top + p.bottom } else { h })
         };
         if let Some(node) = self.nodes.get_mut(id) {
             node.measured = Some(size);
@@ -791,6 +1174,7 @@ impl Tree {
         node.arrange_dirty = false;
         self.stats.arranged += 1;
         if node.children.is_empty() {
+            node.scroll_max = (0.0, 0.0);
             return;
         }
         let style = node.style;
@@ -806,6 +1190,18 @@ impl Tree {
         let inner = Bounds::new(0.0, 0.0, frame.w, frame.h);
         place_children_into(&style, inner, &scratch_children[child_base..], scratch_frames);
         self.scratch_children.truncate(child_base);
+
+        // How far the children reach past the box (padding kept at the far
+        // end): the scroll range.
+        let (mut right, mut bottom) = (0.0f32, 0.0f32);
+        for b in &self.scratch_frames[frames_base..frames_base + count] {
+            right = right.max(b.x + b.w);
+            bottom = bottom.max(b.y + b.h);
+        }
+        let max = ((right + style.padding.right - frame.w).max(0.0), (bottom + style.padding.bottom - frame.h).max(0.0));
+        if let Some(node) = self.nodes.get_mut(id) {
+            node.scroll_max = max;
+        }
 
         for k in 0..count {
             let child = self.scratch_ids[ids_base + k];
@@ -844,7 +1240,7 @@ impl Tree {
     pub(crate) fn input_rects(&self, out: &mut Vec<Rect>) {
         out.clear();
         if let Some(root) = self.root {
-            self.collect_input(root, out);
+            self.collect_input(root, None, out);
         }
         // Few rects (one per painted node at most); drop the nested ones.
         let contains = |a: &Rect, b: &Rect| {
@@ -864,21 +1260,48 @@ impl Tree {
         }
     }
 
-    fn collect_input(&self, id: NodeId, out: &mut Vec<Rect>) {
+    /// `clip`: the clipping ancestors' boxes, logical pixels.
+    fn collect_input(&self, id: NodeId, clip: Option<Bounds>, out: &mut Vec<Rect>) {
         let Some(node) = self.nodes.get(id) else { return };
-        let p = &node.paint;
-        let paints = p.background.is_some() || p.border_width > 0.0 || matches!(node.content, Content::Text(_));
-        let handles = node.on_click.is_some() || node.on_hover.is_some();
-        if (paints || handles) && !matches!(node.content, Content::Fragment) {
-            let v = node.visual;
+        let clips = node.paint.clip || node.scroll.any();
+        let visible = clip.map_or(node.visual, |c| c.intersect(node.visual));
+        if takes_input(node) {
+            let v = visible;
             let (x0, y0) = (v.x.floor(), v.y.floor());
             let (x1, y1) = ((v.x + v.w).ceil(), (v.y + v.h).ceil());
             if x1 > x0 && y1 > y0 {
                 out.push(Rect::new(x0 as i32, y0 as i32, (x1 - x0) as u32, (y1 - y0) as u32));
             }
+            // Its children are clipped to the rect just added: theirs would
+            // all be dropped as nested. A long scrolling list costs nothing.
+            if clips {
+                return;
+            }
+        }
+        let child_clip = if clips { Some(visible) } else { clip };
+        for child in &node.children {
+            self.collect_input(*child, child_clip, out);
+        }
+    }
+
+    /// Every key handler in the tree, in the order keys reach them: the
+    /// reverse of drawing order, so children before their parent and later
+    /// siblings (drawn on top) before earlier ones.
+    pub(crate) fn key_handlers(&self, out: &mut Vec<KeyHandler>) {
+        out.clear();
+        if let Some(root) = self.root {
+            self.collect_keys(root, out);
+        }
+        out.reverse();
+    }
+
+    fn collect_keys(&self, id: NodeId, out: &mut Vec<KeyHandler>) {
+        let Some(node) = self.nodes.get(id) else { return };
+        if let Some(handler) = &node.handlers.on_key {
+            out.push(Rc::clone(handler));
         }
         for child in &node.children {
-            self.collect_input(*child, out);
+            self.collect_keys(*child, out);
         }
     }
 
@@ -941,13 +1364,59 @@ fn apply<S: Slot>(tree: &mut Tree, id: NodeId, v: Vec4) -> bool {
     S::set(tree, id, S::T::from_vec4(v))
 }
 
+/// Whether `node`'s box takes pointer input: it paints something or
+/// handles the pointer. Fragments have no box.
+fn takes_input(node: &Node) -> bool {
+    let p = &node.paint;
+    let paints = p.background.is_some()
+        || p.border_width > 0.0
+        || match &node.content {
+            Content::Text(_) => true,
+            Content::Image(c) => c.image.is_some(),
+            Content::Box | Content::Fragment => false,
+        };
+    let h = &node.handlers;
+    let handles = h.on_click.is_some() || h.on_hover.is_some() || h.on_scroll.is_some() || node.scroll.any();
+    (paints || handles) && !matches!(node.content, Content::Fragment)
+}
+
+/// The paint props that decide where nodes take input: whether a node
+/// paints (see [`takes_input`]), and where it and its children are.
+fn input_props(p: &Paint) -> (bool, bool, (f32, f32), (f32, f32), bool) {
+    (p.background.is_some(), p.border_width > 0.0, p.translate, p.scroll, p.clip)
+}
+
 /// What `node`'s children inherit when it is painted with `ctx`.
-fn child_ctx(node: &Node, ctx: PaintCtx) -> PaintCtx {
+/// `node.visual` must be up to date (painting sets it before the children).
+fn child_ctx(node: &Node, ctx: PaintCtx, scale: f32) -> PaintCtx {
+    let (sx, sy) = scroll_offset(node);
+    let clip = if node.paint.clip || node.scroll.any() {
+        // Snapped like the node's own box, so the clip edge and the box
+        // edge are the same pixel.
+        let own = snap(node.visual, scale).unwrap_or([0.0; 4]);
+        Some(match ctx.clip {
+            Some(c) => [c[0].max(own[0]), c[1].max(own[1]), c[2].min(own[2]), c[3].min(own[3])],
+            None => own,
+        })
+    } else {
+        ctx.clip
+    };
     PaintCtx {
         origin: (ctx.origin.0 + node.frame.x, ctx.origin.1 + node.frame.y),
-        offset: (ctx.offset.0 + node.paint.translate.0, ctx.offset.1 + node.paint.translate.1),
+        offset: (ctx.offset.0 + node.paint.translate.0 - sx, ctx.offset.1 + node.paint.translate.1 - sy),
         opacity: ctx.opacity * node.paint.opacity,
+        clip,
     }
+}
+
+/// How far `node`'s children are scrolled: its offset on the axes it
+/// scrolls, within its range.
+fn scroll_offset(node: &Node) -> (f32, f32) {
+    let axis = |on: bool, v: f32, max: f32| if on { v.clamp(0.0, max) } else { 0.0 };
+    (
+        axis(node.scroll.x.is_some(), node.paint.scroll.0, node.scroll_max.0),
+        axis(node.scroll.y.is_some(), node.paint.scroll.1, node.scroll_max.1),
+    )
 }
 
 /// One display-list rebuild. Borrows the tree's parts separately so glyphs
@@ -959,6 +1428,7 @@ struct Painter<'a> {
     damage: &'a mut Vec<Rect>,
     viewport_px: Size,
     atlas_full: &'a mut bool,
+    visible_changes: &'a mut Vec<NodeId>,
 }
 
 impl Painter<'_> {
@@ -975,13 +1445,16 @@ impl Painter<'_> {
         node.ctx = ctx;
         node.range = (start, len);
         node.ready = true;
+        if node.handlers.on_visible.is_some() {
+            note_visibility(node, id, ctx, self.scale, self.viewport_px, self.visible_changes);
+        }
         if drawn != node.drawn {
             add_damage(self.damage, self.viewport_px, node.drawn.map(|d| d.bbox));
             add_damage(self.damage, self.viewport_px, drawn.map(|d| d.bbox));
             node.drawn = drawn;
         }
 
-        let child_ctx = child_ctx(node, ctx);
+        let child_ctx = child_ctx(node, ctx, self.scale);
         for i in 0..self.nodes[id].children.len() {
             let child = self.nodes[id].children[i];
             self.paint(child, child_ctx);
@@ -997,6 +1470,18 @@ fn emit(node: &Node, ctx: PaintCtx, scale: f32, out: &mut Vec<Quad>, atlas_full:
     let f = node.frame;
     let (x, y) = (ctx.origin.0 + f.x, ctx.origin.1 + f.y);
     let visual = Bounds::new(x + offset.0, y + offset.1, f.w, f.h);
+
+    // Scrolled out of a clipping ancestor: nothing to draw, and no glyphs to
+    // rasterize or image to upload for it.
+    if let Some(clip) = ctx.clip
+        && !matches!(node.content, Content::Fragment)
+        && snap(visual, scale).is_none_or(|[x0, y0, x1, y1]| {
+            x1 + 1.0 <= clip[0] || y1 + 1.0 <= clip[1] || x0 - 1.0 >= clip[2] || y0 - 1.0 >= clip[3]
+        })
+    {
+        return visual;
+    }
+    let start = out.len();
 
     match &node.content {
         Content::Fragment => {}
@@ -1015,8 +1500,62 @@ fn emit(node: &Node, ctx: PaintCtx, scale: f32, out: &mut Vec<Quad>, atlas_full:
                 emit_glyphs(out, layout, text.color, visual, opacity, scale, atlas_full);
             }
         }
+        Content::Image(content) => {
+            // Background under the image, border over it.
+            let paint = &node.paint;
+            out.extend(box_quad(paint, paint.background, 0.0, visual, opacity, scale));
+            if let Some(image) = &content.image {
+                out.extend(image_quad(image, content.fit, paint, visual, opacity, scale));
+            }
+            out.extend(box_quad(paint, None, paint.border_width, visual, opacity, scale));
+        }
+    }
+
+    // Partly visible: each quad carries the clip; quads wholly outside go.
+    if let Some(clip) = ctx.clip {
+        let mut kept = start;
+        for i in start..out.len() {
+            if let Some(quad) = out[i].clipped(clip) {
+                out[kept] = quad;
+                kept += 1;
+            }
+        }
+        out.truncate(kept);
     }
     visual
+}
+
+/// The quad showing `image` in box `b` (logical pixels) with `fit`, with
+/// the box's corner radii.
+fn image_quad(image: &Image, fit: Fit, paint: &Paint, b: Bounds, opacity: f32, scale: f32) -> Option<Quad> {
+    let [x0, y0, x1, y1] = snap(b, scale)?;
+    if opacity <= 0.0 {
+        return None;
+    }
+    let (bw, bh) = (x1 - x0, y1 - y0);
+    let (iw, ih) = (image.width() as f32, image.height() as f32);
+    let (rect, uv) = match fit {
+        Fit::Fill => ([x0, y0, bw, bh], [0.0, 0.0, 1.0, 1.0]),
+        Fit::Cover => {
+            // Show the centre of the image, cropped to the box's shape.
+            let (box_aspect, image_aspect) = (bw / bh, iw / ih);
+            let uv = if image_aspect > box_aspect {
+                let w = box_aspect / image_aspect;
+                [(1.0 - w) / 2.0, 0.0, (1.0 + w) / 2.0, 1.0]
+            } else {
+                let h = image_aspect / box_aspect;
+                [0.0, (1.0 - h) / 2.0, 1.0, (1.0 + h) / 2.0]
+            };
+            ([x0, y0, bw, bh], uv)
+        }
+        Fit::Contain => {
+            let s = (bw / iw).min(bh / ih);
+            let (w, h) = ((iw * s).round().max(1.0), (ih * s).round().max(1.0));
+            let (x, y) = (x0 + ((bw - w) / 2.0).round(), y0 + ((bh - h) / 2.0).round());
+            ([x, y, w, h], [0.0, 0.0, 1.0, 1.0])
+        }
+    };
+    Some(Quad::image(rect, uv, image.id(), opacity).radii(paint.radius.map(|r| r * scale).to_array()))
 }
 
 /// Glyph quads for a text node: left-aligned, vertically centered in its
@@ -1050,22 +1589,26 @@ fn emit_glyphs(
 
 /// Hash and bounding box of a node's quads; `None` if it drew nothing.
 fn summarize(quads: &[Quad]) -> Option<Drawn> {
-    let first = quads.first()?;
-    let mut hasher = DefaultHasher::new();
-    let [mut x0, mut y0, w, h] = first.rect;
-    let (mut x1, mut y1) = (x0 + w, y0 + h);
+    // The visible part of a quad: its rect, cut to its clip.
+    let visible = |q: &Quad| {
+        let [x, y, w, h] = q.rect;
+        let c = q.clip;
+        if c[2] > c[0] { [x.max(c[0]), y.max(c[1]), (x + w).min(c[2]), (y + h).min(c[3])] } else { [x, y, x + w, y + h] }
+    };
+    let [mut x0, mut y0, mut x1, mut y1] = visible(quads.first()?);
+    let mut hasher = FxHasher::default();
     for q in quads {
-        for v in q.rect.iter().chain(&q.color).chain(&q.border_color).chain(&q.data) {
+        for v in q.rect.iter().chain(&q.color).chain(&q.border_color).chain(&q.data).chain(&q.clip) {
             v.to_bits().hash(&mut hasher);
         }
         (q.border_width.to_bits(), q.kind).hash(&mut hasher);
-        let [x, y, w, h] = q.rect;
-        x0 = x0.min(x);
-        y0 = y0.min(y);
-        x1 = x1.max(x + w);
-        y1 = y1.max(y + h);
+        let [qx0, qy0, qx1, qy1] = visible(q);
+        x0 = x0.min(qx0);
+        y0 = y0.min(qy0);
+        x1 = x1.max(qx1);
+        y1 = y1.max(qy1);
     }
-    Some(Drawn { hash: hasher.finish(), bbox: [x0, y0, x1 - x0, y1 - y0] })
+    Some(Drawn { hash: hasher.finish(), bbox: [x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0)] })
 }
 
 fn buffer_size(viewport: Size, scale: f64) -> Size {
@@ -1076,26 +1619,43 @@ fn buffer_size(viewport: Size, scale: f64) -> Size {
 /// The node's background quad in buffer pixels, edges snapped to whole
 /// pixels so straight edges stay crisp at fractional scales.
 fn make_quad(paint: &Paint, b: Bounds, opacity: f32, scale: f32) -> Option<Quad> {
-    let visible = paint.background.is_some() || paint.border_width > 0.0;
+    box_quad(paint, paint.background, paint.border_width, b, opacity, scale)
+}
+
+/// [`make_quad`] with the fill and border given separately, so they can be
+/// drawn as two layers.
+fn box_quad(
+    paint: &Paint,
+    background: Option<Rgba>,
+    border_width: f32,
+    b: Bounds,
+    opacity: f32,
+    scale: f32,
+) -> Option<Quad> {
+    let visible = background.is_some() || border_width > 0.0;
     if !visible || opacity <= 0.0 {
         return None;
     }
+    let [x0, y0, x1, y1] = snap(b, scale)?;
+    if let Some(filled) = paint.fillet {
+        let color = background.unwrap_or(Rgba::TRANSPARENT);
+        return Some(Quad::fillet(x0, y0, x1 - x0, y1 - y0, color, filled).with_opacity(opacity));
+    }
+    let quad = Quad::new(x0, y0, x1 - x0, y1 - y0, background.unwrap_or(Rgba::TRANSPARENT))
+        .radii(paint.radius.map(|r| r * scale).to_array())
+        .border(border_width * scale, paint.border_color)
+        .with_opacity(opacity);
+    Some(quad)
+}
+
+/// `b` in buffer pixels as `x0, y0, x1, y1`, edges on whole pixels.
+/// `None` if nothing of it is left.
+fn snap(b: Bounds, scale: f32) -> Option<[f32; 4]> {
     let x0 = (b.x * scale).round();
     let y0 = (b.y * scale).round();
     let x1 = ((b.x + b.w) * scale).round();
     let y1 = ((b.y + b.h) * scale).round();
-    if x1 <= x0 || y1 <= y0 {
-        return None;
-    }
-    if let Some(filled) = paint.fillet {
-        let color = paint.background.unwrap_or(Rgba::TRANSPARENT);
-        return Some(Quad::fillet(x0, y0, x1 - x0, y1 - y0, color, filled).with_opacity(opacity));
-    }
-    let quad = Quad::new(x0, y0, x1 - x0, y1 - y0, paint.background.unwrap_or(Rgba::TRANSPARENT))
-        .radii(paint.radius.map(|r| r * scale).to_array())
-        .border(paint.border_width * scale, paint.border_color)
-        .with_opacity(opacity);
-    Some(quad)
+    (x1 > x0 && y1 > y0).then_some([x0, y0, x1, y1])
 }
 
 /// Adds a quad bounding box (buffer pixels) to the damage list, grown by
@@ -1110,8 +1670,10 @@ fn add_damage(rects: &mut Vec<Rect>, viewport: Size, bbox: Option<[f32; 4]>) {
         return;
     }
     let rect = Rect::new(x0, y0, (x1 - x0) as u32, (y1 - y0) as u32);
-    // A node that only changed color has the same old and new box.
-    if !rects.contains(&rect) {
+    // A node that only changed color has the same old and new box. Past
+    // `MAX_DAMAGE_RECTS` they are merged into one anyway: skip the search,
+    // which would make a frame touching many nodes quadratic.
+    if rects.len() > MAX_DAMAGE_RECTS || !rects.contains(&rect) {
         rects.push(rect);
     }
 }
@@ -1164,8 +1726,14 @@ pub(crate) mod slot {
     /// About one step of an 8-bit channel.
     const UNIT: f32 = 1.0 / 512.0;
 
-    macro_rules! paint_slot {
-        ($name:ident, $key:expr, $eps:expr, $ty:ty, |$node:ident| $get:expr, |$p:ident, $v:ident| $set:expr) => {
+    /// Declares a [`Slot`]: `$name`, key, epsilon, type, how to read it from a
+    /// node, and how to write it into the tree.
+    macro_rules! slot {
+        (
+            $name:ident, $key:expr, $eps:expr, $ty:ty,
+            |$node:ident| $get:expr,
+            |$tree:ident, $id:ident, $v:ident| $set:expr
+        ) => {
             pub(crate) struct $name;
 
             impl Slot for $name {
@@ -1177,13 +1745,36 @@ pub(crate) mod slot {
                     $get
                 }
 
-                fn set(tree: &mut Tree, id: NodeId, $v: $ty) -> bool {
-                    tree.update_paint(id, |$p| $set)
+                fn set($tree: &mut Tree, $id: NodeId, $v: $ty) -> bool {
+                    $set
                 }
             }
         };
     }
 
+    /// A paint prop: changing it repaints, never relayouts.
+    macro_rules! paint_slot {
+        ($name:ident, $key:expr, $eps:expr, $ty:ty, |$node:ident| $get:expr, |$p:ident, $v:ident| $set:expr) => {
+            slot!($name, $key, $eps, $ty, |$node| $get, |tree, id, $v| tree.update_paint(id, |$p| $set));
+        };
+    }
+
+    /// A layout prop: changing it re-measures the node and its ancestors.
+    macro_rules! layout_slot {
+        ($name:ident, $key:expr, $ty:ty, |$node:ident| $get:expr, |$s:ident, $v:ident| $set:expr) => {
+            slot!($name, $key, PX, $ty, |$node| $get, |tree, id, $v| tree.update_layout(id, |$s| $set));
+        };
+    }
+
+    /// A text node's prop; `None` on other nodes.
+    fn text<T>(node: &Node, get: impl FnOnce(&super::Text) -> T) -> Option<T> {
+        match &node.content {
+            Content::Text(t) => Some(get(t)),
+            _ => None,
+        }
+    }
+
+    // Paint.
     paint_slot!(Opacity, 0, UNIT, f32, |n| Some(n.paint.opacity), |p, v| p.opacity = v.clamp(0.0, 1.0));
     paint_slot!(TranslateX, 1, PX, f32, |n| Some(n.paint.translate.0), |p, v| p.translate.0 = v);
     paint_slot!(TranslateY, 2, PX, f32, |n| Some(n.paint.translate.1), |p, v| p.translate.1 = v);
@@ -1191,97 +1782,16 @@ pub(crate) mod slot {
     paint_slot!(BorderWidth, 4, PX, f32, |n| Some(n.paint.border_width), |p, v| p.border_width = v.max(0.0));
     paint_slot!(Background, 5, UNIT, Rgba, |n| n.paint.background, |p, v| p.background = Some(v));
     paint_slot!(BorderColor, 6, UNIT, Rgba, |n| Some(n.paint.border_color), |p, v| p.border_color = v);
+    paint_slot!(ScrollX, 7, PX, f32, |n| Some(n.paint.scroll.0), |p, v| p.scroll.0 = v);
+    paint_slot!(ScrollY, 8, PX, f32, |n| Some(n.paint.scroll.1), |p, v| p.scroll.1 = v);
 
-    pub(crate) struct TextColor;
+    // Text. A color change repaints; a size change relayouts.
+    slot!(TextColor, 9, UNIT, Rgba, |n| text(n, |t| t.color), |tree, id, v| tree.set_text_color(id, v));
+    slot!(FontSize, 10, PX, f32, |n| text(n, |t| t.size), |tree, id, v| tree.set_font_size(id, v.max(1.0)));
 
-    impl Slot for TextColor {
-        type T = Rgba;
-        const KEY: u8 = 7;
-        const EPSILON: f32 = UNIT;
-
-        fn get(node: &Node) -> Option<Rgba> {
-            match &node.content {
-                Content::Text(t) => Some(t.color),
-                _ => None,
-            }
-        }
-
-        fn set(tree: &mut Tree, id: NodeId, v: Rgba) -> bool {
-            tree.set_text_color(id, v)
-        }
-    }
-
-    pub(crate) struct Width;
-
-    impl Slot for Width {
-        type T = Length;
-        const KEY: u8 = 8;
-        const EPSILON: f32 = PX;
-
-        fn get(node: &Node) -> Option<Length> {
-            Some(node.style.width)
-        }
-
-        fn set(tree: &mut Tree, id: NodeId, v: Length) -> bool {
-            tree.update_layout(id, |s| s.width = v)
-        }
-    }
-
-    macro_rules! layout_slot {
-        ($name:ident, $key:expr, |$node:ident| $get:expr, |$s:ident, $v:ident| $set:expr) => {
-            pub(crate) struct $name;
-
-            impl Slot for $name {
-                type T = f32;
-                const KEY: u8 = $key;
-                const EPSILON: f32 = PX;
-
-                fn get($node: &Node) -> Option<f32> {
-                    $get
-                }
-
-                fn set(tree: &mut Tree, id: NodeId, $v: f32) -> bool {
-                    tree.update_layout(id, |$s| $set)
-                }
-            }
-        };
-    }
-
-    layout_slot!(Gap, 10, |n| Some(n.style.gap), |s, v| s.gap = v.max(0.0));
-    layout_slot!(Grow, 11, |n| Some(n.style.grow), |s, v| s.grow = v.max(0.0));
-
-    pub(crate) struct FontSize;
-
-    impl Slot for FontSize {
-        type T = f32;
-        const KEY: u8 = 12;
-        const EPSILON: f32 = PX;
-
-        fn get(node: &Node) -> Option<f32> {
-            match &node.content {
-                Content::Text(t) => Some(t.size),
-                _ => None,
-            }
-        }
-
-        fn set(tree: &mut Tree, id: NodeId, v: f32) -> bool {
-            tree.set_font_size(id, v.max(1.0))
-        }
-    }
-
-    pub(crate) struct Height;
-
-    impl Slot for Height {
-        type T = Length;
-        const KEY: u8 = 9;
-        const EPSILON: f32 = PX;
-
-        fn get(node: &Node) -> Option<Length> {
-            Some(node.style.height)
-        }
-
-        fn set(tree: &mut Tree, id: NodeId, v: Length) -> bool {
-            tree.update_layout(id, |s| s.height = v)
-        }
-    }
+    // Layout.
+    layout_slot!(Width, 11, Length, |n| Some(n.style.width), |s, v| s.width = v);
+    layout_slot!(Height, 12, Length, |n| Some(n.style.height), |s, v| s.height = v);
+    layout_slot!(Gap, 13, f32, |n| Some(n.style.gap), |s, v| s.gap = v.max(0.0));
+    layout_slot!(Grow, 14, f32, |n| Some(n.style.grow), |s, v| s.grow = v.max(0.0));
 }
