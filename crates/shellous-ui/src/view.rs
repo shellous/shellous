@@ -10,15 +10,17 @@ use std::collections::HashMap;
 use std::hash::Hash;
 use std::rc::{Rc, Weak};
 
-use shellous_reactive::{Owner, ReadSignal, Signal, create_root, effect, signal, untrack};
 use shellous_image::{Fit, Image};
+use shellous_reactive::{Owner, ReadSignal, Signal, create_root, effect, signal, untrack};
 use shellous_text::Font;
 use shellous_types::{Corner, KeyEvent, Rgba};
 
+use crate::anim::{Look, Spring, Transition};
 use crate::bind::{Bind, Convert, IntoBind, Source};
 use crate::style::{Align, AlignSelf, Corners, Direction, Insets, Justify, LayoutStyle, Length};
-use crate::anim::{Look, Spring, Transition};
-use crate::tree::{Content, Handlers, ImageContent, NodeId, ScrollEvent, Slot, Text, Tree, Visible, slot};
+use crate::tree::{
+    Content, Handlers, ImageContent, NodeId, ScrollEvent, Slot, Text, Tree, Visible, slot,
+};
 
 /// Something that can be built into nodes.
 pub trait View: 'static {
@@ -118,7 +120,12 @@ impl BuildCx {
     }
 
     /// Binds a prop that cannot animate.
-    fn bind_plain<T: 'static>(&self, id: NodeId, bind: Bind<T>, set: fn(&mut Tree, NodeId, T) -> bool) {
+    fn bind_plain<T: 'static>(
+        &self,
+        id: NodeId,
+        bind: Bind<T>,
+        set: fn(&mut Tree, NodeId, T) -> bool,
+    ) {
         self.bind(bind.source, move |tree, v| {
             set(tree, id, v);
         });
@@ -366,7 +373,11 @@ impl Element {
     );
 
     /// Width and height at once.
-    pub fn size<MW, MH>(self, width: impl IntoBind<Length, MW>, height: impl IntoBind<Length, MH>) -> Self {
+    pub fn size<MW, MH>(
+        self,
+        width: impl IntoBind<Length, MW>,
+        height: impl IntoBind<Length, MH>,
+    ) -> Self {
         self.width(width).height(height)
     }
 
@@ -386,7 +397,11 @@ impl Element {
     setter!(border_color: Rgba);
 
     /// Border width and color at once.
-    pub fn border<MW, MC>(self, width: impl IntoBind<f32, MW>, color: impl IntoBind<Rgba, MC>) -> Self {
+    pub fn border<MW, MC>(
+        self,
+        width: impl IntoBind<f32, MW>,
+        color: impl IntoBind<Rgba, MC>,
+    ) -> Self {
         self.border_width(width).border_color(color)
     }
 
@@ -631,7 +646,9 @@ impl View for Element {
             Leaf::Text => Content::Text(Text::default()),
             Leaf::Image => Content::Image(ImageContent::default()),
         };
-        let id = cx.with_tree(|t| t.create(style, content, handlers)).expect("tree alive while building");
+        let id = cx
+            .with_tree(|t| t.create(style, content, handlers))
+            .expect("tree alive while building");
 
         let Props {
             width,
@@ -838,7 +855,11 @@ pub fn either<M, A: View, B: View>(
             }
         }
     }
-    switch(when.into_bind(), |_| true, move |on| if on { Branch::Then(then()) } else { Branch::Otherwise(otherwise()) })
+    switch(
+        when.into_bind(),
+        |_| true,
+        move |on| if on { Branch::Then(then()) } else { Branch::Otherwise(otherwise()) },
+    )
 }
 
 /// Shows `view(value)` while `value` is `Some`, and builds it again (in a
@@ -851,12 +872,17 @@ pub fn either<M, A: View, B: View>(
 /// let title = signal(Some(String::from("editor")));
 /// let panel = row().child(keyed(title, |t| text(t).enter(look().opacity(0.0), motion::NORMAL)));
 /// ```
-pub fn keyed<T, M, V>(value: impl IntoBind<Option<T>, M>, view: impl Fn(T) -> V + 'static) -> Dynamic
+pub fn keyed<T, M, V>(
+    value: impl IntoBind<Option<T>, M>,
+    view: impl Fn(T) -> V + 'static,
+) -> Dynamic
 where
     T: Clone + PartialEq + 'static,
     V: View,
 {
-    switch(value.into_bind(), Option::is_some, move |v: Option<T>| view(v.expect("built only while Some")))
+    switch(value.into_bind(), Option::is_some, move |v: Option<T>| {
+        view(v.expect("built only while Some"))
+    })
 }
 
 /// Rebuilds the fragment's single child when `value` changes, if `exists`
@@ -880,7 +906,8 @@ fn switch<T: Clone + PartialEq + 'static, V: View>(
                 if let Some((_, Some(old))) = current.take() {
                     old.dispose(&cx_inner);
                 }
-                let mounted = exists(&value).then(|| Mounted::build(&cx_inner, scope, || build(value.clone())));
+                let mounted = exists(&value)
+                    .then(|| Mounted::build(&cx_inner, scope, || build(value.clone())));
                 let children: &[NodeId] = match &mounted {
                     Some(m) => std::slice::from_ref(&m.node),
                     None => &[],

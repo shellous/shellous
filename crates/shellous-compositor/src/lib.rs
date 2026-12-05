@@ -75,7 +75,10 @@ impl Service for CompositorService {
 
     const NAME: &'static str = "compositor";
 
-    fn start<D: 'static>(self, handle: &LoopHandle<'static, D>) -> Result<Compositor, CompositorError> {
+    fn start<D: 'static>(
+        self,
+        handle: &LoopHandle<'static, D>,
+    ) -> Result<Compositor, CompositorError> {
         let (compositor, source) = connect()?;
         // The source batches its own signal writes.
         handle.insert_source(source, |(), (), _| {}).map_err(|e| CompositorError::Loop(e.error))?;
@@ -121,7 +124,12 @@ impl EventSource for CompositorSource {
     type Ret = ();
     type Error = std::io::Error;
 
-    fn process_events<F>(&mut self, readiness: Readiness, token: Token, callback: F) -> std::io::Result<PostAction>
+    fn process_events<F>(
+        &mut self,
+        readiness: Readiness,
+        token: Token,
+        callback: F,
+    ) -> std::io::Result<PostAction>
     where
         F: FnMut((), &mut ()),
     {
@@ -140,4 +148,3 @@ impl EventSource for CompositorSource {
         each_backend!(self, s => s.unregister(poll))
     }
 }
-

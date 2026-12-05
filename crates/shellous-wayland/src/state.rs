@@ -50,11 +50,12 @@ pub(crate) enum RegionKind {
 impl WaylandState {
     pub(crate) fn new(
         global_list: &GlobalList,
-        queue_handle: QueueHandle<Self>
+        queue_handle: QueueHandle<Self>,
     ) -> Result<Self, WaylandError> {
         let globals = Globals::new(global_list, &queue_handle)?;
         #[cfg(feature = "hyprland")]
-        let shortcuts = crate::shortcuts::GlobalShortcuts::new(global_list.bind(&queue_handle, 1..=1, ()).ok());
+        let shortcuts =
+            crate::shortcuts::GlobalShortcuts::new(global_list.bind(&queue_handle, 1..=1, ()).ok());
         let mut state = Self {
             queue_handle,
             globals,
@@ -81,7 +82,13 @@ impl WaylandState {
     }
 
     /// Binds a hot-pluggable global (seat or output). Other interfaces are ignored.
-    pub(crate) fn bind_global(&mut self, registry: &WlRegistry, name: u32, interface: &str, version: u32) {
+    pub(crate) fn bind_global(
+        &mut self,
+        registry: &WlRegistry,
+        name: u32,
+        interface: &str,
+        version: u32,
+    ) {
         if interface == WlSeat::interface().name {
             tracing::debug!(name, version, "binding wl_seat");
             self.seats.bind(registry, name, version, &self.queue_handle);
@@ -111,11 +118,7 @@ impl WaylandState {
         &mut self,
         config: SurfaceConfig,
     ) -> Result<SurfaceId, WaylandError> {
-        let ctx = Ctx {
-            globals: &self.globals,
-            outputs: &self.outputs,
-            qh: &self.queue_handle
-        };
+        let ctx = Ctx { globals: &self.globals, outputs: &self.outputs, qh: &self.queue_handle };
         let role = config.role_name();
         let id = self.surfaces.create(&ctx, config)?;
         tracing::debug!(?id, role, "surface created");
@@ -124,10 +127,7 @@ impl WaylandState {
 
     pub(crate) fn destroy_surface(&mut self, id: SurfaceId) -> Result<(), WaylandError> {
         tracing::debug!(?id, "surface destroyed");
-        self.surfaces
-            .remove(id)
-            .ok_or(WaylandError::SurfaceNotFound(id))?
-            .destroy();
+        self.surfaces.remove(id).ok_or(WaylandError::SurfaceNotFound(id))?.destroy();
         Ok(())
     }
 
@@ -139,7 +139,12 @@ impl WaylandState {
     }
 
     #[cfg_attr(not(feature = "hyprland"), allow(unused_variables))]
-    pub(crate) fn register_global_shortcut(&mut self, app_id: &str, id: &str, description: &str) -> bool {
+    pub(crate) fn register_global_shortcut(
+        &mut self,
+        app_id: &str,
+        id: &str,
+        description: &str,
+    ) -> bool {
         #[cfg(feature = "hyprland")]
         return self.shortcuts.register(&self.queue_handle, app_id, id, description);
         #[cfg(not(feature = "hyprland"))]
@@ -196,7 +201,7 @@ impl WaylandState {
 
         match kind {
             RegionKind::Opaque => wl_surface.set_opaque_region(region.as_ref()),
-            RegionKind::Input  => wl_surface.set_input_region(region.as_ref()),
+            RegionKind::Input => wl_surface.set_input_region(region.as_ref()),
         }
 
         // The surface copies the region, so it can be destroyed right away.

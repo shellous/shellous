@@ -3,8 +3,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use shellous_reactive::{ReadSignal, Signal, batch, effect, graph_stats, memo, signal};
 use shellous_gfx::Quad;
+use shellous_reactive::{ReadSignal, Signal, batch, effect, graph_stats, memo, signal};
 use shellous_types::{Rect, Rgba, Size};
 
 use crate::*;
@@ -228,7 +228,8 @@ fn translate_moves_subtree_by_patching() {
 
 #[test]
 fn opacity_multiplies_down_the_tree() {
-    let mut ui = Ui::new(row().opacity(0.5).child(rect().width(10).opacity(0.5).background(Rgba::WHITE)));
+    let mut ui =
+        Ui::new(row().opacity(0.5).child(rect().width(10).opacity(0.5).background(Rgba::WHITE)));
     assert_eq!(ui.paint(BAR, 1.0, |q, _, _| q[0].color[3]), 0.25);
 }
 
@@ -267,7 +268,8 @@ fn zstack_overlays_children() {
 
 #[test]
 fn grow_follows_parent_main_axis() {
-    let mut ui = Ui::new(column().child(rect().height(4).background(RED)).child(spacer().background(BLUE)));
+    let mut ui =
+        Ui::new(column().child(rect().height(4).background(RED)).child(spacer().background(BLUE)));
     assert_eq!(rects(&mut ui, 1.0)[1], [0.0, 4.0, 200.0, 28.0], "spacer fills the column's height");
 }
 
@@ -275,7 +277,10 @@ fn grow_follows_parent_main_axis() {
 fn opaque_root_is_detected() {
     assert!(Ui::new(row().background(RED)).is_opaque());
     assert!(!Ui::new(row().background(RED).radius(4)).is_opaque());
-    assert!(!Ui::new(row().background(RED).radius(Corners::bottom(4.0))).is_opaque(), "one round corner");
+    assert!(
+        !Ui::new(row().background(RED).radius(Corners::bottom(4.0))).is_opaque(),
+        "one round corner"
+    );
     assert!(!Ui::new(row().background(Rgba::new(1.0, 0.0, 0.0, 0.5))).is_opaque());
     assert!(!Ui::new(row()).is_opaque());
 }
@@ -284,7 +289,11 @@ fn opaque_root_is_detected() {
 fn corner_radii_reach_the_quad_scaled() {
     let mut ui = Ui::new(row().background(RED).radius((1, 2, 3, 4)));
     let data = ui.paint(BAR, 2.0, |q, _, _| q[0].data);
-    assert_eq!(data, [2.0, 4.0, 6.0, 8.0], "top-left, top-right, bottom-right, bottom-left, buffer pixels");
+    assert_eq!(
+        data,
+        [2.0, 4.0, 6.0, 8.0],
+        "top-left, top-right, bottom-right, bottom-left, buffer pixels"
+    );
 
     let mut ui = Ui::new(row().background(RED).radius(Corners::top(5.0)));
     assert_eq!(ui.paint(BAR, 1.0, |q, _, _| q[0].data), [5.0, 5.0, 0.0, 0.0]);
@@ -292,11 +301,9 @@ fn corner_radii_reach_the_quad_scaled() {
 
 #[test]
 fn fillet_paints_one_corner_piece() {
-    let mut ui = Ui::new(
-        zstack()
-            .align(Align::Start)
-            .child(fillet(Corner::TopRight, 10).background(RED).align_self((Align::End, Align::Start))),
-    );
+    let mut ui = Ui::new(zstack().align(Align::Start).child(
+        fillet(Corner::TopRight, 10).background(RED).align_self((Align::End, Align::Start)),
+    ));
     let q = ui.paint(BAR, 1.5, |q, _, _| q[0]);
     assert_eq!(q.kind, Quad::FILLET);
     assert_eq!(q.data[0], 1.0, "top-right");
@@ -329,7 +336,11 @@ fn input_region_covers_painted_and_interactive_nodes() {
 
     wide.set(true);
     ui.paint(BAR, 1.0, |_, _, _| ());
-    assert_eq!(ui.input_region_changed().map(|r| r[0]), Some(Rect::new(0, 0, 60, 20)), "follows layout");
+    assert_eq!(
+        ui.input_region_changed().map(|r| r[0]),
+        Some(Rect::new(0, 0, 60, 20)),
+        "follows layout"
+    );
 
     // A view that paints nothing is click-through, said once.
     let mut empty = Ui::new(zstack());
@@ -373,9 +384,9 @@ fn a_clipping_node_stands_for_its_children_in_the_input_region() {
 #[test]
 fn corner_radii_animate_together() {
     let round = signal(false);
-    let mut ui = Ui::new(
-        row().background(RED).radius((move || if round.get() { Corners::top(10.0) } else { Corners::ZERO }).animate(LINEAR_100)),
-    );
+    let mut ui = Ui::new(row().background(RED).radius(
+        (move || if round.get() { Corners::top(10.0) } else { Corners::ZERO }).animate(LINEAR_100),
+    ));
     let t0 = Instant::now();
     assert_eq!(first(&mut ui, t0, 0).data, [0.0; 4]);
     round.set(true);
@@ -396,7 +407,10 @@ fn hover_enters_and_leaves_nested_nodes() {
         move |h: bool| log.borrow_mut().push((name, h))
     };
     let mut ui = Ui::new(
-        row().on_hover(tag("row")).child(rect().width(20).on_hover(tag("box"))).child(rect().width(20)),
+        row()
+            .on_hover(tag("row"))
+            .child(rect().width(20).on_hover(tag("box")))
+            .child(rect().width(20)),
     );
     frame(&mut ui);
     ui.pointer_move(5.0, 5.0);
@@ -447,11 +461,10 @@ fn fragments_do_not_hide_siblings_from_hits() {
 fn click_goes_to_topmost_handler() {
     let hits = Rc::new(Cell::new((0, 0)));
     let (outer, inner) = (hits.clone(), hits.clone());
-    let mut ui = Ui::new(
-        row()
-            .on_click(move || outer.set((outer.get().0 + 1, outer.get().1)))
-            .child(rect().width(20).on_click(move || inner.set((inner.get().0, inner.get().1 + 1)))),
-    );
+    let mut ui =
+        Ui::new(row().on_click(move || outer.set((outer.get().0 + 1, outer.get().1))).child(
+            rect().width(20).on_click(move || inner.set((inner.get().0, inner.get().1 + 1))),
+        ));
     frame(&mut ui);
     ui.pointer_move(5.0, 5.0);
     assert!(ui.pointer_button(0x110, true));
@@ -484,7 +497,10 @@ fn static_props_create_no_graph_nodes() {
     let before = graph_stats();
     let ui = Ui::new(row().width(10).padding(2).background(RED).child(text("x").color(BLUE)));
     let after = graph_stats();
-    assert_eq!((after.effects, after.bindings, after.memos), (before.effects, before.bindings, before.memos));
+    assert_eq!(
+        (after.effects, after.bindings, after.memos),
+        (before.effects, before.bindings, before.memos)
+    );
     drop(ui);
 }
 
@@ -548,8 +564,12 @@ fn animation_frames_do_not_allocate() {
     let on = signal(false);
     let mut ui = Ui::new(
         row()
-            .child(rect().width(30).background((move || if on.get() { RED } else { BLUE }).spring()))
-            .child(rect().width(30).translate_y((move || if on.get() { 4.0 } else { 0.0 }).spring())),
+            .child(
+                rect().width(30).background((move || if on.get() { RED } else { BLUE }).spring()),
+            )
+            .child(
+                rect().width(30).translate_y((move || if on.get() { 4.0 } else { 0.0 }).spring()),
+            ),
     );
     let t0 = Instant::now();
     first(&mut ui, t0, 0);
@@ -570,11 +590,9 @@ fn animation_frames_do_not_allocate() {
 #[test]
 fn layout_frames_do_not_allocate() {
     let width = signal(10u32);
-    let mut ui = Ui::new(
-        row().gap(4).child(rect().width(width).background(RED)).child(
-            column().child(rect().height(4).background(BLUE)).child(rect().height(4).background(BLUE)),
-        ),
-    );
+    let mut ui = Ui::new(row().gap(4).child(rect().width(width).background(RED)).child(
+        column().child(rect().height(4).background(BLUE)).child(rect().height(4).background(BLUE)),
+    ));
     frame(&mut ui);
     width.set(11);
     frame(&mut ui);
@@ -656,7 +674,11 @@ fn only_the_animated_axis_glides() {
         inner.set(60);
         tall.set(30);
     });
-    assert_eq!(at(&mut ui, t0, 0, panel_size), (30.0, 40.0), "the height jumps, the width starts its glide");
+    assert_eq!(
+        at(&mut ui, t0, 0, panel_size),
+        (30.0, 40.0),
+        "the height jumps, the width starts its glide"
+    );
     at(&mut ui, t0, 0, |_| ());
     assert_eq!(at(&mut ui, t0, 50, panel_size), (50.0, 40.0));
 }
@@ -665,9 +687,14 @@ fn only_the_animated_axis_glides() {
 fn a_set_width_ignores_content_changes_even_when_animated() {
     let inner = signal(20u32);
     let width = signal(Length::Px(40.0));
-    let mut ui = Ui::new(zstack().align(Align::Start).child(
-        row().width(animated(width, LINEAR_100)).background(RED).child(rect().size(inner, 10).background(BLUE)),
-    ));
+    let mut ui = Ui::new(
+        zstack().align(Align::Start).child(
+            row()
+                .width(animated(width, LINEAR_100))
+                .background(RED)
+                .child(rect().size(inner, 10).background(BLUE)),
+        ),
+    );
     let t0 = Instant::now();
     at(&mut ui, t0, 0, |_| ());
     inner.set(60);
@@ -685,11 +712,10 @@ fn a_set_width_ignores_content_changes_even_when_animated() {
 
 #[test]
 fn overflowing_children_stick_out_past_the_start_with_justify_end() {
-    let mut ui = Ui::new(
-        zstack().align(Align::Start).child(
+    let mut ui =
+        Ui::new(zstack().align(Align::Start).child(
             row().width(50).justify(Justify::End).child(rect().size(80, 10).background(BLUE)),
-        ),
-    );
+        ));
     let quads = ui.paint(BAR, 1.0, |q, _, _| q.to_vec());
     assert_eq!(quads[0].rect[0], -30.0, "its right edge stays on the box's right edge");
 }
@@ -697,11 +723,15 @@ fn overflowing_children_stick_out_past_the_start_with_justify_end() {
 #[test]
 fn enter_starts_each_new_node_at_the_look_and_animates_to_its_own_values() {
     let keys = signal(vec![1u32]);
-    let dot = |_| rect().size(10, 10).background(RED).opacity(0.8).enter(look().opacity(0.0), LINEAR_100);
+    let dot =
+        |_| rect().size(10, 10).background(RED).opacity(0.8).enter(look().opacity(0.0), LINEAR_100);
     let mut ui = Ui::new(row().child(each(keys, |k| *k, dot)));
     let t0 = Instant::now();
     let alphas = |q: &[Quad]| q.iter().map(|q| q.color[3]).collect::<Vec<_>>();
-    assert!(at(&mut ui, t0, 0, alphas).is_empty(), "starts transparent (drawing nothing), even on the first frame");
+    assert!(
+        at(&mut ui, t0, 0, alphas).is_empty(),
+        "starts transparent (drawing nothing), even on the first frame"
+    );
     assert_eq!(at(&mut ui, t0, 50, alphas), [0.4], "halfway to its own opacity");
     assert_eq!(at(&mut ui, t0, 100, alphas), [0.8]);
     assert!(!ui.is_animating());
@@ -715,9 +745,12 @@ fn enter_starts_each_new_node_at_the_look_and_animates_to_its_own_values() {
 #[test]
 fn enter_animates_every_prop_the_look_names() {
     let mut ui = Ui::new(
-        zstack()
-            .align(Align::Start)
-            .child(rect().size(10, 10).background(RED).enter(look().translate_x(20).background(BLUE), LINEAR_100)),
+        zstack().align(Align::Start).child(
+            rect()
+                .size(10, 10)
+                .background(RED)
+                .enter(look().translate_x(20).background(BLUE), LINEAR_100),
+        ),
     );
     let t0 = Instant::now();
     let (x, color) = at(&mut ui, t0, 0, |q| (q[0].rect[0], q[0].color));
@@ -748,7 +781,8 @@ fn exit_keeps_a_removed_node_drawn_in_place_while_it_fades() {
     let keys = signal(vec![1, 2]);
     let mut ui = Ui::new(leaving_row(keys, Rc::default()));
     let t0 = Instant::now();
-    let quads = |q: &[Quad]| q.iter().map(|q| (q.rect[0], q.rect[2], q.color[3])).collect::<Vec<_>>();
+    let quads =
+        |q: &[Quad]| q.iter().map(|q| (q.rect[0], q.rect[2], q.color[3])).collect::<Vec<_>>();
     at(&mut ui, t0, 0, |_| ());
 
     keys.set(vec![2]);
@@ -810,9 +844,13 @@ fn a_keyed_swap_cross_fades_the_old_and_new_value() {
 
     value.set(Some(40));
     at(&mut ui, t0, 100, |_| ());
-    let mid = at(&mut ui, t0, 150, |q| q.iter().map(|q| (q.rect[2], q.color[3])).collect::<Vec<_>>());
+    let mid =
+        at(&mut ui, t0, 150, |q| q.iter().map(|q| (q.rect[2], q.color[3])).collect::<Vec<_>>());
     assert_eq!(mid, [(20.0, 0.5), (40.0, 0.5)], "old fading out under the new fading in");
-    assert_eq!(at(&mut ui, t0, 200, |q| q.iter().map(|q| (q.rect[2], q.color[3])).collect::<Vec<_>>()), [(40.0, 1.0)]);
+    assert_eq!(
+        at(&mut ui, t0, 200, |q| q.iter().map(|q| (q.rect[2], q.color[3])).collect::<Vec<_>>()),
+        [(40.0, 1.0)]
+    );
 }
 
 #[test]
@@ -825,7 +863,8 @@ fn keyed_rebuilds_its_view_for_each_new_value_and_shows_nothing_for_none() {
         rect().size(w, 10).background(RED)
     };
     let mut ui = Ui::new(row().child(keyed(value, view)));
-    let widths = |ui: &mut Ui| ui.paint(BAR, 1.0, |q, _, _| q.iter().map(|q| q.rect[2]).collect::<Vec<_>>());
+    let widths =
+        |ui: &mut Ui| ui.paint(BAR, 1.0, |q, _, _| q.iter().map(|q| q.rect[2]).collect::<Vec<_>>());
     assert_eq!(widths(&mut ui), [10.0]);
 
     value.set(Some(20));
@@ -864,11 +903,10 @@ fn tween_moves_opacity_without_layout() {
 #[test]
 fn background_fades_in_from_nothing() {
     let shown = signal(false);
-    let mut ui = Ui::new(row().child(
-        rect()
-            .width(10)
-            .background(animated(move || if shown.get() { RED } else { Rgba::TRANSPARENT }, LINEAR_100)),
-    ));
+    let mut ui = Ui::new(row().child(rect().width(10).background(animated(
+        move || if shown.get() { RED } else { Rgba::TRANSPARENT },
+        LINEAR_100,
+    ))));
     let t0 = Instant::now();
     at(&mut ui, t0, 0, |_| ());
     shown.set(true);
@@ -880,7 +918,8 @@ fn background_fades_in_from_nothing() {
 #[test]
 fn retarget_continues_from_current_value() {
     let x = signal(0.0f32);
-    let mut ui = Ui::new(row().child(rect().width(10).background(RED).translate_x(x.animate(LINEAR_100))));
+    let mut ui =
+        Ui::new(row().child(rect().width(10).background(RED).translate_x(x.animate(LINEAR_100))));
     let t0 = Instant::now();
     first(&mut ui, t0, 0);
     x.set(100.0);
@@ -897,7 +936,11 @@ fn width_animation_moves_siblings() {
     let wide = signal(false);
     let mut ui = Ui::new(
         row()
-            .child(rect().width(animated(move || if wide.get() { 40 } else { 20 }, LINEAR_100)).background(RED))
+            .child(
+                rect()
+                    .width(animated(move || if wide.get() { 40 } else { 20 }, LINEAR_100))
+                    .background(RED),
+            )
             .child(rect().width(10).background(BLUE)),
     );
     let t0 = Instant::now();
@@ -910,9 +953,11 @@ fn width_animation_moves_siblings() {
 #[test]
 fn same_target_is_noop_and_unanimatable_change_jumps() {
     let width = signal(Length::Px(10.0));
-    let mut ui = Ui::new(row().align(Align::Start).child(
-        rect().width(animated(width, LINEAR_100)).height(10).background(RED),
-    ));
+    let mut ui = Ui::new(
+        row()
+            .align(Align::Start)
+            .child(rect().width(animated(width, LINEAR_100)).height(10).background(RED)),
+    );
     let t0 = Instant::now();
     first(&mut ui, t0, 0);
     width.set(Length::Px(50.0));
@@ -928,12 +973,14 @@ fn same_target_is_noop_and_unanimatable_change_jumps() {
 #[test]
 fn spring_hover_settles_exactly_and_stops() {
     let hovered = signal(false);
-    let mut ui = Ui::new(row().child(
-        rect()
-            .width(20)
-            .background((move || if hovered.get() { RED } else { BLUE }).spring())
-            .on_hover(move |h| hovered.set(h)),
-    ));
+    let mut ui = Ui::new(
+        row().child(
+            rect()
+                .width(20)
+                .background((move || if hovered.get() { RED } else { BLUE }).spring())
+                .on_hover(move |h| hovered.set(h)),
+        ),
+    );
     let t0 = Instant::now();
     first(&mut ui, t0, 0);
     ui.pointer_move(5.0, 5.0);
@@ -1040,7 +1087,8 @@ fn each_keeps_identity_and_scopes_across_updates() {
 
     // Reorder and recolor one: no rebuilds, same nodes.
     items.set(vec![(3, RED), (1, BLUE), (2, BLUE)]);
-    let r = ui.paint(BAR, 1.0, |q, _, _| q.iter().map(|q| (q.rect[0], q.color)).collect::<Vec<_>>());
+    let r =
+        ui.paint(BAR, 1.0, |q, _, _| q.iter().map(|q| (q.rect[0], q.color)).collect::<Vec<_>>());
     assert_eq!(builds.get(), 3, "kept keys are not rebuilt");
     assert_eq!(r[1], (10.0, [0.0, 0.0, 1.0, 1.0]), "item 1 moved and updated in place");
     {
@@ -1072,7 +1120,10 @@ fn dropping_ui_disposes_everything() {
     });
     drop(ui);
     let after = graph_stats();
-    assert_eq!((after.memos, after.bindings, after.roots), (before.memos, before.bindings, before.roots));
+    assert_eq!(
+        (after.memos, after.bindings, after.roots),
+        (before.memos, before.bindings, before.roots)
+    );
     color.set(BLUE); // must not touch the freed tree
 }
 
@@ -1101,7 +1152,9 @@ fn text_change_relayouts_color_change_patches() {
     let content = signal(String::from("9:59"));
     let color = signal(Rgba::WHITE);
     let mut ui = Ui::new(
-        row().child(rect().width(20).background(BLUE)).child(text(content).font(&font).color(color)),
+        row()
+            .child(rect().width(20).background(BLUE))
+            .child(text(content).font(&font).color(color)),
     );
     frame(&mut ui);
     let before = ui.stats();
@@ -1180,9 +1233,9 @@ fn cover_crops_the_centre_and_contain_letterboxes() {
 
 #[test]
 fn image_sits_between_background_and_border_with_radius_and_opacity() {
-    let mut ui = Ui::new(
-        row().child(image(solid(10, 10)).size(10, 10).background(RED).border(2, BLUE).radius(4).opacity(0.5)),
-    );
+    let mut ui = Ui::new(row().child(
+        image(solid(10, 10)).size(10, 10).background(RED).border(2, BLUE).radius(4).opacity(0.5),
+    ));
     let quads = ui.paint(BAR, 1.0, |q, _, _| q.to_vec());
     let kinds: Vec<u32> = quads.iter().map(Quad::base_kind).collect();
     assert_eq!(kinds, [Quad::RECT, Quad::IMAGE, Quad::RECT]);
@@ -1236,7 +1289,11 @@ fn key(keysym: Keysym, state: KeyState) -> KeyEvent {
 }
 
 /// A key handler that logs `name` and returns `handled`.
-fn log_key(log: &Rc<RefCell<Vec<&'static str>>>, name: &'static str, handled: bool) -> impl Fn(&KeyEvent) -> bool + use<> {
+fn log_key(
+    log: &Rc<RefCell<Vec<&'static str>>>,
+    name: &'static str,
+    handled: bool,
+) -> impl Fn(&KeyEvent) -> bool + use<> {
     let log = Rc::clone(log);
     move |_| {
         log.borrow_mut().push(name);
@@ -1250,7 +1307,11 @@ fn keys_reach_children_first_then_later_siblings_then_the_root() {
     let mut ui = Ui::new(
         row()
             .on_key(log_key(&log, "root", false))
-            .child(column().on_key(log_key(&log, "a", false)).child(rect().on_key(log_key(&log, "a1", false))))
+            .child(
+                column()
+                    .on_key(log_key(&log, "a", false))
+                    .child(rect().on_key(log_key(&log, "a1", false))),
+            )
             .child(rect().on_key(log_key(&log, "b", false))),
     );
     assert!(!ui.key(&key(Keysym::Escape, KeyState::Pressed)), "nobody handled it");
@@ -1261,7 +1322,9 @@ fn keys_reach_children_first_then_later_siblings_then_the_root() {
 fn a_handled_key_goes_no_further() {
     let log = Rc::new(RefCell::new(Vec::new()));
     let mut ui = Ui::new(
-        row().on_key(log_key(&log, "root", true)).child(rect().on_key(log_key(&log, "child", true))),
+        row()
+            .on_key(log_key(&log, "root", true))
+            .child(rect().on_key(log_key(&log, "child", true))),
     );
     assert!(ui.key(&key(Keysym::Return, KeyState::Pressed)));
     assert_eq!(*log.borrow(), ["child"]);
@@ -1297,7 +1360,8 @@ fn key_handlers_follow_shown_views_and_write_signals() {
 fn settled(ui: &mut Ui, size: Size) -> Vec<Quad> {
     let t = Instant::now();
     for frame in 0..600 {
-        let quads = ui.paint_at(t + Duration::from_millis(frame * 16), size, 1.0, |q, _, _| q.to_vec());
+        let quads =
+            ui.paint_at(t + Duration::from_millis(frame * 16), size, 1.0, |q, _, _| q.to_vec());
         if !ui.is_animating() {
             return quads;
         }
@@ -1307,21 +1371,16 @@ fn settled(ui: &mut Ui, size: Size) -> Vec<Quad> {
 
 /// Ten 20 px rows in a 32 px tall vertical scroll area: 168 px of range.
 fn list(offset: Signal<f32>, selected: Signal<usize>) -> Element {
-    column().height(fill()).scroll_y(offset).children(
-        (0..10).map(move |i| rect().height(20).background(RED).scroll_into_view(move || selected.get() == i)),
-    )
+    column().height(fill()).scroll_y(offset).children((0..10).map(move |i| {
+        rect().height(20).background(RED).scroll_into_view(move || selected.get() == i)
+    }))
 }
 
 #[test]
 fn clip_cuts_children_and_skips_those_outside() {
-    let mut ui = Ui::new(
-        zstack().align(Align::Start).child(
-            row()
-                .size(50, 32)
-                .clip()
-                .children((0..3).map(|_| rect().width(40).background(RED))),
-        ),
-    );
+    let mut ui = Ui::new(zstack().align(Align::Start).child(
+        row().size(50, 32).clip().children((0..3).map(|_| rect().width(40).background(RED))),
+    ));
     let quads = ui.paint(BAR, 1.0, |q, _, _| q.to_vec());
     assert_eq!(quads.len(), 2, "the third child is entirely outside: not drawn");
     assert_eq!(quads[0].rect, [0.0, 0.0, 40.0, 32.0]);
@@ -1332,7 +1391,9 @@ fn clip_cuts_children_and_skips_those_outside() {
 #[test]
 fn clipped_out_parts_take_no_input() {
     let mut ui = Ui::new(
-        zstack().align(Align::Start).child(row().size(50, 32).clip().child(rect().width(120).on_click(|| {}))),
+        zstack()
+            .align(Align::Start)
+            .child(row().size(50, 32).clip().child(rect().width(120).on_click(|| {}))),
     );
     frame(&mut ui);
     assert_eq!(ui.input_region_changed(), Some(&[Rect::new(0, 0, 50, 32)][..]));
@@ -1357,14 +1418,12 @@ fn scroll_moves_the_children_within_range() {
 
 #[test]
 fn a_scroll_area_takes_no_room_on_its_axis() {
-    let mut ui = Ui::new(
-        zstack().align(Align::Start).child(
-            column()
-                .background(BLUE)
-                .child(rect().size(10, 8))
-                .child(column().scroll_y(signal(0.0)).children((0..10).map(|_| rect().size(10, 20)))),
-        ),
-    );
+    let mut ui =
+        Ui::new(zstack().align(Align::Start).child(
+            column().background(BLUE).child(rect().size(10, 8)).child(
+                column().scroll_y(signal(0.0)).children((0..10).map(|_| rect().size(10, 20))),
+            ),
+        ));
     let quads = ui.paint(BAR, 1.0, |q, _, _| q.to_vec());
     assert_eq!(quads[0].rect[3], 8.0, "the long list does not make its parent grow");
 }
@@ -1449,11 +1508,11 @@ fn a_fresh_list_starts_at_its_selection_without_passing_the_rows_above() {
         let seen = Rc::clone(&seen);
         (0..10).map(move |i| {
             let seen = Rc::clone(&seen);
-            rect()
-                .height(20)
-                .background(RED)
-                .scroll_into_view(i == 8)
-                .on_visible(move |v| if v.near { seen.borrow_mut().push(i) })
+            rect().height(20).background(RED).scroll_into_view(i == 8).on_visible(move |v| {
+                if v.near {
+                    seen.borrow_mut().push(i)
+                }
+            })
         })
     };
     let mut ui = Ui::new(column().height(fill()).scroll_y(offset).children(rows));
@@ -1498,7 +1557,8 @@ fn visibility_has_a_margin_and_hysteresis_and_reports_buffer_pixels() {
         let seen = Rc::clone(&seen);
         rect().height(20).on_visible(move |v| seen.borrow_mut().push((i, v)))
     });
-    let mut ui = Ui::new(column().height(fill()).scroll_y(offset).children(rows.collect::<Vec<_>>()));
+    let mut ui =
+        Ui::new(column().height(fill()).scroll_y(offset).children(rows.collect::<Vec<_>>()));
     let near = |seen: &Rc<RefCell<Vec<(usize, Visible)>>>| {
         let mut state = [None; 10];
         for (i, v) in seen.borrow().iter() {
@@ -1540,10 +1600,9 @@ fn visibility_has_a_margin_and_hysteresis_and_reports_buffer_pixels() {
 /// Like [`list`], but row `i` is colored with red = `i`, so the scroll
 /// offset shown can be read from any visible row.
 fn numbered_list(offset: Signal<f32>) -> Element {
-    column()
-        .height(fill())
-        .scroll_y(offset)
-        .children((0..10u32).map(|i| rect().height(20).background(Rgba::hex(0x0000_00ff | (i << 24)))))
+    column().height(fill()).scroll_y(offset).children(
+        (0..10u32).map(|i| rect().height(20).background(Rgba::hex(0x0000_00ff | (i << 24)))),
+    )
 }
 
 /// The scroll offset the quads show: row `i` is at `20 i - offset`.

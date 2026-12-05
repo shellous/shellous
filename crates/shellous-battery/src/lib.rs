@@ -65,7 +65,10 @@ pub struct BatteryService {
 
 impl Default for BatteryService {
     fn default() -> Self {
-        Self { root: PathBuf::from("/sys/class/power_supply"), refresh: Some(Duration::from_secs(60)) }
+        Self {
+            root: PathBuf::from("/sys/class/power_supply"),
+            refresh: Some(Duration::from_secs(60)),
+        }
     }
 }
 
@@ -113,7 +116,9 @@ impl Service for BatteryService {
             }
             // Containers and sandboxes may refuse netlink; the timer still
             // reads the level, plugging in shows up late.
-            Err(error) => tracing::warn!(%error, "no kernel uevents, battery changes are only read on the timer"),
+            Err(error) => {
+                tracing::warn!(%error, "no kernel uevents, battery changes are only read on the timer")
+            }
         }
 
         if let Some(every) = self.refresh {

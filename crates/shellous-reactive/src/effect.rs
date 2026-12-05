@@ -15,10 +15,8 @@ struct EffectComputation<F> {
 
 impl<F: FnMut()> Computation for EffectComputation<F> {
     fn run(&self) -> bool {
-        let mut f = self
-            .f
-            .try_borrow_mut()
-            .unwrap_or_else(|_| panic!("effect reran while still running"));
+        let mut f =
+            self.f.try_borrow_mut().unwrap_or_else(|_| panic!("effect reran while still running"));
         f();
         true
     }

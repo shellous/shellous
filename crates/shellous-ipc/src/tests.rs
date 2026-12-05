@@ -5,7 +5,10 @@ fn requests_round_trip() {
     for request in [
         Request::List,
         Request::Run { action: "wallpapers".into(), args: vec![] },
-        Request::Run { action: "volume".into(), args: vec!["up".into(), "5 %".into(), String::new()] },
+        Request::Run {
+            action: "volume".into(),
+            args: vec!["up".into(), "5 %".into(), String::new()],
+        },
     ] {
         assert_eq!(Request::decode(&request.encode()).unwrap(), request);
     }
@@ -20,7 +23,12 @@ fn bad_requests_are_rejected() {
 
 #[test]
 fn replies_round_trip() {
-    for reply in [Reply::Ok(String::new()), Reply::Ok("a\tb\nc\td\n".into()), Reply::Unknown, Reply::Error("x".into())] {
+    for reply in [
+        Reply::Ok(String::new()),
+        Reply::Ok("a\tb\nc\td\n".into()),
+        Reply::Unknown,
+        Reply::Error("x".into()),
+    ] {
         assert_eq!(Reply::decode(&reply.encode()).unwrap(), reply);
     }
     assert!(Reply::decode(b"maybe\n").is_err());
@@ -81,8 +89,10 @@ mod server {
         client: impl FnOnce() -> T + Send + 'static,
     ) -> (T, Shell) {
         let mut event_loop: EventLoop<'static, Shell> = EventLoop::try_new().unwrap();
-        let _servers: Vec<Server> =
-            servers.iter().map(|path| Server::bind(&event_loop.handle(), path, handle).unwrap()).collect();
+        let _servers: Vec<Server> = servers
+            .iter()
+            .map(|path| Server::bind(&event_loop.handle(), path, handle).unwrap())
+            .collect();
         let client = thread::spawn(client);
         let mut shell = Shell::default();
         while !client.is_finished() {
@@ -100,7 +110,11 @@ mod server {
             let run = Request::Run { action: "toggle".into(), args: vec!["now".into()] };
             [
                 client::request(&client_path, &run).unwrap(),
-                client::request(&client_path, &Request::Run { action: "nope".into(), args: vec![] }).unwrap(),
+                client::request(
+                    &client_path,
+                    &Request::Run { action: "nope".into(), args: vec![] },
+                )
+                .unwrap(),
                 client::request(&client_path, &Request::List).unwrap(),
             ]
         });
@@ -148,9 +162,16 @@ mod server {
 
             let start = Instant::now();
             for _ in 0..5 {
-                assert_eq!(client::request(&client_path, &Request::List).unwrap(), Reply::Ok("toggle\tOpen or close\nfail\tAlways fails\n".into()));
+                assert_eq!(
+                    client::request(&client_path, &Request::List).unwrap(),
+                    Reply::Ok("toggle\tOpen or close\nfail\tAlways fails\n".into())
+                );
             }
-            assert!(start.elapsed() < Duration::from_millis(100), "answered in {:?}", start.elapsed());
+            assert!(
+                start.elapsed() < Duration::from_millis(100),
+                "answered in {:?}",
+                start.elapsed()
+            );
             drop(stuck);
         });
     }
@@ -185,8 +206,14 @@ mod server {
         assert_eq!(results[0].0, 0, "{results:?}");
         assert_eq!(results[1].0, 0);
         assert_eq!(shell.ran.len(), 3, "both shells, then dock only");
-        assert_eq!((results[2].0, results[2].2.contains("no running shell offers action 'nope'")), (1, true));
-        assert_eq!((results[3].0, results[3].2.contains("no running shell with app id 'ghost'")), (1, true));
+        assert_eq!(
+            (results[2].0, results[2].2.contains("no running shell offers action 'nope'")),
+            (1, true)
+        );
+        assert_eq!(
+            (results[3].0, results[3].2.contains("no running shell with app id 'ghost'")),
+            (1, true)
+        );
         assert_eq!((results[4].0, results[4].2.contains("bar: it broke")), (1, true));
         assert_eq!(results[5].0, 0);
         assert!(results[5].1.starts_with("bar\n  toggle"), "{}", results[5].1);

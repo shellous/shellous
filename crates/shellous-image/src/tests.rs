@@ -11,8 +11,14 @@ fn premultiplies_and_rounds() {
 
 #[test]
 fn rejects_wrong_pixel_count_and_empty_size() {
-    assert!(matches!(Image::from_rgba(Size::new(2, 2), vec![0; 15]), Err(ImageError::PixelCount { .. })));
-    assert!(matches!(Image::from_rgba(Size::new(0, 2), vec![]), Err(ImageError::InvalidSize { .. })));
+    assert!(matches!(
+        Image::from_rgba(Size::new(2, 2), vec![0; 15]),
+        Err(ImageError::PixelCount { .. })
+    ));
+    assert!(matches!(
+        Image::from_rgba(Size::new(0, 2), vec![]),
+        Err(ImageError::InvalidSize { .. })
+    ));
 }
 
 #[test]
@@ -58,7 +64,10 @@ fn scaled_sizes() {
     assert_eq!(scaled_size(src, Size::new(256, 256), Fit::Contain), Size::new(256, 144));
     assert_eq!(scaled_size(src, Size::new(256, 256), Fit::Fill), Size::new(256, 256));
     // Never up.
-    assert_eq!(scaled_size(Size::new(100, 50), Size::new(400, 400), Fit::Cover), Size::new(100, 50));
+    assert_eq!(
+        scaled_size(Size::new(100, 50), Size::new(400, 400), Fit::Cover),
+        Size::new(100, 50)
+    );
 }
 
 #[test]
@@ -142,12 +151,15 @@ fn photos_are_turned_upright_at_full_and_reduced_scale() {
     assert!(is_red(top) && is_blue(bottom), "thumbnail: top {top:?}, bottom {bottom:?}");
 }
 
-
 /// A 256x128 JPEG: left half red, right half blue.
 fn two_color_jpeg() -> Vec<u8> {
-    let image = image::RgbImage::from_fn(256, 128, |x, _| if x < 128 { image::Rgb([220, 20, 20]) } else { image::Rgb([20, 20, 220]) });
+    let image = image::RgbImage::from_fn(256, 128, |x, _| {
+        if x < 128 { image::Rgb([220, 20, 20]) } else { image::Rgb([20, 20, 220]) }
+    });
     let mut bytes = Vec::new();
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 95).encode_image(&image).unwrap();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 95)
+        .encode_image(&image)
+        .unwrap();
     bytes
 }
 
@@ -209,5 +221,8 @@ fn too_large_images_are_refused_from_their_header() {
     // 20000 x 20000 RGBA would need 1.6 GB: refused before any decoding
     // (the file has no pixel data at all).
     let result = Image::from_bytes(&png_header(20_000, 20_000));
-    assert!(matches!(result, Err(ImageError::TooLarge { width: 20_000, height: 20_000 })), "{result:?}");
+    assert!(
+        matches!(result, Err(ImageError::TooLarge { width: 20_000, height: 20_000 })),
+        "{result:?}"
+    );
 }

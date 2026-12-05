@@ -1,6 +1,6 @@
 use thiserror::Error;
-use wayland_client::{ConnectError, DispatchError};
 use wayland_client::globals::{BindError, GlobalError};
+use wayland_client::{ConnectError, DispatchError};
 
 use crate::output::OutputId;
 use crate::surface::SurfaceId;

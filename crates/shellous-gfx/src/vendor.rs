@@ -57,7 +57,8 @@ fn kernel_driver(dev: u64) -> Option<String> {
 
 fn find_vendor_file(library: &str) -> Option<PathBuf> {
     let xdg = std::env::var("XDG_DATA_DIRS").unwrap_or_default();
-    let xdg_dirs = xdg.split(':').filter(|d| !d.is_empty()).map(|d| Path::new(d).join("glvnd/egl_vendor.d"));
+    let xdg_dirs =
+        xdg.split(':').filter(|d| !d.is_empty()).map(|d| Path::new(d).join("glvnd/egl_vendor.d"));
     VENDOR_DIRS.iter().map(PathBuf::from).chain(xdg_dirs).find_map(|dir| {
         let mut files: Vec<_> = std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).collect();
         files.sort(); // glvnd's priority order: numeric prefix

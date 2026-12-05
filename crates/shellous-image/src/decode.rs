@@ -93,9 +93,10 @@ fn decode(bytes: &[u8], scale: Option<(Size, Fit)>) -> Result<Image, ImageError>
 /// stored one.
 pub(crate) fn oriented(size: Size, orientation: Orientation) -> Size {
     match orientation {
-        Orientation::Rotate90 | Orientation::Rotate270 | Orientation::Rotate90FlipH | Orientation::Rotate270FlipH => {
-            Size::new(size.height, size.width)
-        }
+        Orientation::Rotate90
+        | Orientation::Rotate270
+        | Orientation::Rotate90FlipH
+        | Orientation::Rotate270FlipH => Size::new(size.height, size.width),
         Orientation::NoTransforms
         | Orientation::Rotate180
         | Orientation::FlipHorizontal
@@ -120,19 +121,29 @@ fn decode_jpeg_reduced(bytes: &[u8], want: Size) -> Option<DynamicImage> {
     }
     let pixels = decoder
         .decode()
-        .inspect_err(|error| tracing::debug!(%error, "reduced JPEG decode failed: decoding at full size"))
+        .inspect_err(
+            |error| tracing::debug!(%error, "reduced JPEG decode failed: decoding at full size"),
+        )
         .ok()?;
     tracing::trace!(?want, w, h, "JPEG decoded at reduced scale");
     match decoder.info()?.pixel_format {
-        jpeg_decoder::PixelFormat::RGB24 => RgbImage::from_raw(w, h, pixels).map(DynamicImage::ImageRgb8),
-        jpeg_decoder::PixelFormat::L8 => GrayImage::from_raw(w, h, pixels).map(DynamicImage::ImageLuma8),
+        jpeg_decoder::PixelFormat::RGB24 => {
+            RgbImage::from_raw(w, h, pixels).map(DynamicImage::ImageRgb8)
+        }
+        jpeg_decoder::PixelFormat::L8 => {
+            GrayImage::from_raw(w, h, pixels).map(DynamicImage::ImageLuma8)
+        }
         jpeg_decoder::PixelFormat::CMYK32 | jpeg_decoder::PixelFormat::L16 => None,
     }
 }
 
 /// Turns `image` upright, scales it down to `size` (if given and
 /// different) and makes it premultiplied RGBA.
-fn finish(mut image: DynamicImage, orientation: Orientation, size: Option<Size>) -> Result<Image, ImageError> {
+fn finish(
+    mut image: DynamicImage,
+    orientation: Orientation,
+    size: Option<Size>,
+) -> Result<Image, ImageError> {
     image.apply_orientation(orientation);
     let rgba = if image.color().has_alpha() {
         // Premultiplied before scaling: averaging straight alpha would mix

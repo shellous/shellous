@@ -22,8 +22,12 @@ const CONTEXT_OPENGL_NO_ERROR_KHR: egl::Int = 0x31B3;
 const BUFFER_AGE_EXT: egl::Int = 0x313D;
 
 /// `eglSwapBuffersWithDamageKHR` / `EXT`: same signature.
-type SwapWithDamage =
-    unsafe extern "system" fn(egl::EGLDisplay, egl::EGLSurface, *const egl::Int, egl::Int) -> egl::Boolean;
+type SwapWithDamage = unsafe extern "system" fn(
+    egl::EGLDisplay,
+    egl::EGLSurface,
+    *const egl::Int,
+    egl::Int,
+) -> egl::Boolean;
 
 #[rustfmt::skip]
 const CONFIG_ATTRIBS: [egl::Int; 13] = [
@@ -123,7 +127,10 @@ impl Gpu {
     /// The Wayland display behind `display` must outlive the `Gpu` and every
     /// [`GpuSurface`] created from it. With `options.main_device` set, this
     /// may set an environment variable, so no other thread may be running.
-    pub unsafe fn with_options(display: &impl HasDisplayHandle, options: GpuOptions) -> Result<Self, GfxError> {
+    pub unsafe fn with_options(
+        display: &impl HasDisplayHandle,
+        options: GpuOptions,
+    ) -> Result<Self, GfxError> {
         let RawDisplayHandle::Wayland(handle) = display.display_handle()?.as_raw() else {
             return Err(GfxError::UnsupportedPlatform);
         };
@@ -138,7 +145,11 @@ impl Gpu {
 
         // SAFETY: the caller guarantees the wl_display pointer is valid.
         let display = unsafe {
-            egl.get_platform_display(PLATFORM_WAYLAND_KHR, handle.display.as_ptr(), &[egl::ATTRIB_NONE])
+            egl.get_platform_display(
+                PLATFORM_WAYLAND_KHR,
+                handle.display.as_ptr(),
+                &[egl::ATTRIB_NONE],
+            )
         }
         .call("eglGetPlatformDisplay")?;
 
@@ -153,7 +164,8 @@ impl Gpu {
 
             let mut attribs = vec![egl::CONTEXT_MAJOR_VERSION, 3, egl::CONTEXT_MINOR_VERSION, 0];
             // Release builds skip GL error checking in the driver: less CPU per call.
-            let no_error = !cfg!(debug_assertions) && has_extension(&egl, display, "EGL_KHR_create_context_no_error");
+            let no_error = !cfg!(debug_assertions)
+                && has_extension(&egl, display, "EGL_KHR_create_context_no_error");
             if no_error {
                 attribs.extend([CONTEXT_OPENGL_NO_ERROR_KHR, egl::TRUE as egl::Int]);
             }
@@ -163,7 +175,8 @@ impl Gpu {
                 Ok(c) => c,
                 Err(e) if no_error => {
                     tracing::debug!(error = %e, "no-error context refused, retrying without");
-                    let plain = [egl::CONTEXT_MAJOR_VERSION, 3, egl::CONTEXT_MINOR_VERSION, 0, egl::NONE];
+                    let plain =
+                        [egl::CONTEXT_MAJOR_VERSION, 3, egl::CONTEXT_MINOR_VERSION, 0, egl::NONE];
                     egl.create_context(display, config, None, &plain).call("eglCreateContext")?
                 }
                 Err(e) => return Err(e).call("eglCreateContext"),
@@ -178,7 +191,9 @@ impl Gpu {
             }
         };
 
-        let gl = gl::Gles2::load_with(|name| egl.get_proc_address(name).map_or(ptr::null(), |f| f as *const c_void));
+        let gl = gl::Gles2::load_with(|name| {
+            egl.get_proc_address(name).map_or(ptr::null(), |f| f as *const c_void)
+        });
 
         let swap_with_damage = ["eglSwapBuffersWithDamageKHR", "eglSwapBuffersWithDamageEXT"]
             .into_iter()
@@ -225,7 +240,8 @@ impl Gpu {
         let get = |name| {
             // SAFETY: a context is current; GetString returns a static C string or null.
             let p = unsafe { self.gl.GetString(name) };
-            (!p.is_null()).then(|| unsafe { CStr::from_ptr(p.cast()) }.to_string_lossy().into_owned())
+            (!p.is_null())
+                .then(|| unsafe { CStr::from_ptr(p.cast()) }.to_string_lossy().into_owned())
         };
         tracing::info!(
             renderer = get(gl::RENDERER).as_deref().unwrap_or("?"),
@@ -242,7 +258,11 @@ impl Gpu {
     /// # Safety
     ///
     /// The `wl_surface` behind `window` must outlive the returned [`GpuSurface`].
-    pub unsafe fn create_surface(&self, window: &impl HasWindowHandle, size: Size) -> Result<GpuSurface, GfxError> {
+    pub unsafe fn create_surface(
+        &self,
+        window: &impl HasWindowHandle,
+        size: Size,
+    ) -> Result<GpuSurface, GfxError> {
         let RawWindowHandle::Wayland(handle) = window.window_handle()?.as_raw() else {
             return Err(GfxError::UnsupportedPlatform);
         };
@@ -254,8 +274,10 @@ impl Gpu {
             .map_err(|_| GfxError::InvalidSize { width: size.width, height: size.height })?;
 
         // SAFETY: the native window is a wl_egl_window on the same Wayland display.
-        let surface = unsafe { s.egl.create_window_surface(s.display, s.config, window.ptr().cast_mut(), None) }
-            .call("eglCreateWindowSurface")?;
+        let surface = unsafe {
+            s.egl.create_window_surface(s.display, s.config, window.ptr().cast_mut(), None)
+        }
+        .call("eglCreateWindowSurface")?;
 
         let gpu_surface = GpuSurface { shared: Rc::clone(s), surface, window, size };
         s.make_current(surface)?;
@@ -276,7 +298,34 @@ impl Gpu {
         self.shared.make_current(surface.surface)
     }
 
-    /// Fills the whole surface with `color`.
+    /// Limits [`Gpu::clear`] and [`Gpu::draw_quads`] on `surface` to `rect`
+    /// (buffer pixels, origin top-left), so a frame that changed a small
+    /// part repaints only that. `None`: the whole surface again. The limit
+    /// is context state, shared by every surface: lift it after drawing.
+    pub fn set_scissor(&self, surface: &GpuSurface, rect: Option<Rect>) -> Result<(), GfxError> {
+        self.make_current(surface)?;
+        // SAFETY: the surface's context is current; the arguments are in range.
+        unsafe {
+            match rect {
+                Some(r) => {
+                    let height = i64::from(surface.size.height);
+                    let y = height - i64::from(r.y) - i64::from(r.height);
+                    let clamp = |v: i64| v.clamp(0, i64::from(i32::MAX)) as i32;
+                    self.gl.Enable(gl::SCISSOR_TEST);
+                    self.gl.Scissor(
+                        clamp(r.x.into()),
+                        clamp(y),
+                        clamp(r.width.into()),
+                        clamp(r.height.into()),
+                    );
+                }
+                None => self.gl.Disable(gl::SCISSOR_TEST),
+            }
+        }
+        Ok(())
+    }
+
+    /// Fills the whole surface (or the [scissor](Gpu::set_scissor)) with `color`.
     pub fn clear(&self, surface: &GpuSurface, color: Rgba) -> Result<(), GfxError> {
         self.make_current(surface)?;
         let (w, h) = checked_size(surface.size)?;
@@ -300,7 +349,12 @@ impl Gpu {
     /// texture serves every surface. Once the last handle to the image
     /// dropped, its texture is freed by the next draw or
     /// [`Gpu::free_dropped_images`].
-    pub fn draw_quads(&self, surface: &GpuSurface, quads: &[Quad], atlas: Option<AtlasUpload<'_>>) -> Result<(), GfxError> {
+    pub fn draw_quads(
+        &self,
+        surface: &GpuSurface,
+        quads: &[Quad],
+        atlas: Option<AtlasUpload<'_>>,
+    ) -> Result<(), GfxError> {
         if quads.is_empty() && atlas.is_none() {
             return Ok(());
         }
@@ -341,7 +395,10 @@ impl Gpu {
         }
         self.make_current(surface)?;
         let s = &self.shared;
-        let age = s.egl.query_surface(s.display, surface.surface, BUFFER_AGE_EXT).call("eglQuerySurface")?;
+        let age = s
+            .egl
+            .query_surface(s.display, surface.surface, BUFFER_AGE_EXT)
+            .call("eglQuerySurface")?;
         Ok(u32::try_from(age).unwrap_or(0))
     }
 
@@ -357,7 +414,11 @@ impl Gpu {
     /// (buffer pixels, origin top-left), so it recomposites less. Falls back
     /// to full damage without `EGL_KHR/EXT_swap_buffers_with_damage`, or when
     /// `damage` is empty.
-    pub fn present_with_damage(&self, surface: &GpuSurface, damage: &[Rect]) -> Result<(), GfxError> {
+    pub fn present_with_damage(
+        &self,
+        surface: &GpuSurface,
+        damage: &[Rect],
+    ) -> Result<(), GfxError> {
         let Some(swap) = self.shared.swap_with_damage.filter(|_| !damage.is_empty()) else {
             return self.present(surface);
         };
@@ -375,7 +436,12 @@ impl Gpu {
         let s = &self.shared;
         // SAFETY: display and surface are live; `rects` holds 4 ints per rect.
         let ok = unsafe {
-            swap(s.display.as_ptr(), surface.surface.as_ptr(), rects.as_ptr(), (rects.len() / 4) as egl::Int)
+            swap(
+                s.display.as_ptr(),
+                surface.surface.as_ptr(),
+                rects.as_ptr(),
+                (rects.len() / 4) as egl::Int,
+            )
         };
         if ok == egl::TRUE {
             Ok(())

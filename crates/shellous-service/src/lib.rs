@@ -37,5 +37,8 @@ pub trait Service: 'static {
     ///
     /// Source callbacks must not need the loop's data `D`: services are
     /// independent of the shell's state.
-    fn start<D: 'static>(self, handle: &LoopHandle<'static, D>) -> Result<Self::Handle, Self::Error>;
+    fn start<D: 'static>(
+        self,
+        handle: &LoopHandle<'static, D>,
+    ) -> Result<Self::Handle, Self::Error>;
 }

@@ -46,7 +46,8 @@ impl Observer {
     /// Creates an observer that calls `on_change` when a tracked value changes.
     pub fn new(on_change: impl Fn() + 'static) -> Self {
         let compute: Rc<dyn Computation> = Rc::new(Notify(on_change));
-        let id = runtime::with_owner(None, || runtime::create_node(Kind::Observer, None, Some(compute)));
+        let id =
+            runtime::with_owner(None, || runtime::create_node(Kind::Observer, None, Some(compute)));
         Self { id }
     }
 

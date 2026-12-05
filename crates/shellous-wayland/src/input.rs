@@ -54,10 +54,18 @@ impl Dispatch<WlPointer, SeatId> for WaylandState {
 
             wl_pointer::Event::Motion { time, surface_x, surface_y } => {
                 let Some(surface) = seat.pointer_focus else { return };
-                WaylandEvent::PointerMotion { seat: seat_id, surface, x: surface_x, y: surface_y, time }
+                WaylandEvent::PointerMotion {
+                    seat: seat_id,
+                    surface,
+                    x: surface_x,
+                    y: surface_y,
+                    time,
+                }
             }
 
-            wl_pointer::Event::Button { time, button, state: WEnum::Value(button_state), .. } => {
+            wl_pointer::Event::Button {
+                time, button, state: WEnum::Value(button_state), ..
+            } => {
                 let Some(surface) = seat.pointer_focus else { return };
                 let pressed = button_state == ButtonState::Pressed;
                 WaylandEvent::PointerButton { seat: seat_id, surface, button, pressed, time }
@@ -127,7 +135,10 @@ impl Dispatch<WlKeyboard, SeatId> for WaylandState {
         let event = match event {
             wl_keyboard::Event::Keymap { format: WEnum::Value(KeymapFormat::XkbV1), fd, size } => {
                 seat.xkb = Xkb::from_fd(&fd, size);
-                WaylandEvent::KeyboardKeymap { seat: seat_id, keymap: Keymap { fd: Arc::new(fd), size } }
+                WaylandEvent::KeyboardKeymap {
+                    seat: seat_id,
+                    keymap: Keymap { fd: Arc::new(fd), size },
+                }
             }
 
             wl_keyboard::Event::Enter { surface, .. } => {
@@ -144,7 +155,11 @@ impl Dispatch<WlKeyboard, SeatId> for WaylandState {
             wl_keyboard::Event::Key { time, key, state: WEnum::Value(key_state), .. } => {
                 let Some(surface) = seat.keyboard_focus else { return };
                 // The seat is bound below v10, so no `Repeated`: repeats are ours.
-                let state = if key_state == KeyState::Released { Pressed::Released } else { Pressed::Pressed };
+                let state = if key_state == KeyState::Released {
+                    Pressed::Released
+                } else {
+                    Pressed::Pressed
+                };
                 let key = match &seat.xkb {
                     Some(xkb) => xkb.translate(key, state),
                     None => untranslated(key, state),
@@ -152,7 +167,13 @@ impl Dispatch<WlKeyboard, SeatId> for WaylandState {
                 WaylandEvent::Key { seat: seat_id, surface, key, time }
             }
 
-            wl_keyboard::Event::Modifiers { mods_depressed, mods_latched, mods_locked, group, .. } => {
+            wl_keyboard::Event::Modifiers {
+                mods_depressed,
+                mods_latched,
+                mods_locked,
+                group,
+                ..
+            } => {
                 let modifiers = match &mut seat.xkb {
                     Some(xkb) => {
                         xkb.update_modifiers(mods_depressed, mods_latched, mods_locked, group);

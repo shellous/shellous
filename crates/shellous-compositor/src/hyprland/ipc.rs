@@ -38,7 +38,8 @@ impl Ipc {
 
     fn json<T: for<'de> Deserialize<'de>>(&self, what: &str) -> Result<T, CompositorError> {
         let reply = self.request(&format!("j/{what}"))?;
-        serde_json::from_slice(&reply).map_err(|e| CompositorError::Protocol(format!("{what}: {e}")))
+        serde_json::from_slice(&reply)
+            .map_err(|e| CompositorError::Protocol(format!("{what}: {e}")))
     }
 
     pub(crate) fn workspaces(&self) -> Result<Vec<Workspace>, CompositorError> {
@@ -59,7 +60,11 @@ impl Ipc {
         let raw: Vec<RawMonitor> = self.json("monitors")?;
         Ok(raw
             .into_iter()
-            .map(|m| Monitor { name: m.name, active_workspace: m.active_workspace.id, focused: m.focused })
+            .map(|m| Monitor {
+                name: m.name,
+                active_workspace: m.active_workspace.id,
+                focused: m.focused,
+            })
             .collect())
     }
 

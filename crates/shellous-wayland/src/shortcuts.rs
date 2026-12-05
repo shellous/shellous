@@ -68,8 +68,14 @@ impl GlobalShortcuts {
             return true;
         }
         // No trigger description: the key is the user's, in their config.
-        let shortcut =
-            manager.register_shortcut(id.to_owned(), app_id.to_owned(), description.to_owned(), String::new(), qh, name.clone());
+        let shortcut = manager.register_shortcut(
+            id.to_owned(),
+            app_id.to_owned(),
+            description.to_owned(),
+            String::new(),
+            qh,
+            name.clone(),
+        );
         tracing::debug!(app_id, id, "global shortcut registered");
         self.registered.push((name, shortcut));
         true
@@ -113,6 +119,10 @@ impl Dispatch<HyprlandGlobalShortcutV1, ShortcutName> for WaylandState {
             hyprland_global_shortcut_v1::Event::Pressed { .. } => true,
             hyprland_global_shortcut_v1::Event::Released { .. } => false,
         };
-        state.push_event(WaylandEvent::GlobalShortcut { app_id: name.app_id.clone(), id: name.id.clone(), pressed });
+        state.push_event(WaylandEvent::GlobalShortcut {
+            app_id: name.app_id.clone(),
+            id: name.id.clone(),
+            pressed,
+        });
     }
 }

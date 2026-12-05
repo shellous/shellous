@@ -4,7 +4,7 @@
 //! libxkbcommon is loaded at runtime, like libEGL. Without it, keys still
 //! arrive, with their evdev code only (`Keysym::NoSymbol`, no text).
 
-use std::ffi::{c_char, CStr};
+use std::ffi::{CStr, c_char};
 use std::fs::File;
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::FileExt;
@@ -13,8 +13,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use shellous_types::{KeyEvent, KeyState, Keysym, Modifiers};
 use xkbcommon_dl::{
     XKB_MOD_NAME_ALT, XKB_MOD_NAME_CAPS, XKB_MOD_NAME_CTRL, XKB_MOD_NAME_LOGO, XKB_MOD_NAME_NUM,
-    XKB_MOD_NAME_SHIFT, XkbCommon, xkb_context, xkb_context_flags, xkb_keymap, xkb_keymap_compile_flags,
-    xkb_keymap_format, xkb_state, xkb_state_component, xkbcommon_option,
+    XKB_MOD_NAME_SHIFT, XkbCommon, xkb_context, xkb_context_flags, xkb_keymap,
+    xkb_keymap_compile_flags, xkb_keymap_format, xkb_state, xkb_state_component, xkbcommon_option,
 };
 
 /// Evdev codes are xkb keycodes minus 8 (the X11 offset).
@@ -92,7 +92,13 @@ impl Xkb {
     }
 
     /// Applies `wl_keyboard.modifiers`.
-    pub(crate) fn update_modifiers(&mut self, depressed: u32, latched: u32, locked: u32, group: u32) {
+    pub(crate) fn update_modifiers(
+        &mut self,
+        depressed: u32,
+        latched: u32,
+        locked: u32,
+        group: u32,
+    ) {
         // SAFETY: `state` is live; the masks come from the compositor for
         // this keymap.
         unsafe {
@@ -147,13 +153,27 @@ impl Xkb {
             .and_then(|n| std::str::from_utf8(&buf[..n]).ok())
             .filter(|s| !s.chars().any(char::is_control))
             .map(str::to_owned);
-        KeyEvent { keysym: Keysym::new(keysym), code, text, modifiers: self.modifiers(), state, repeats }
+        KeyEvent {
+            keysym: Keysym::new(keysym),
+            code,
+            text,
+            modifiers: self.modifiers(),
+            state,
+            repeats,
+        }
     }
 }
 
 /// A key without a keymap: its code only.
 pub(crate) fn untranslated(code: u32, state: KeyState) -> KeyEvent {
-    KeyEvent { keysym: Keysym::NoSymbol, code, text: None, modifiers: Modifiers::default(), state, repeats: false }
+    KeyEvent {
+        keysym: Keysym::NoSymbol,
+        code,
+        text: None,
+        modifiers: Modifiers::default(),
+        state,
+        repeats: false,
+    }
 }
 
 impl Drop for Xkb {

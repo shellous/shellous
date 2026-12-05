@@ -35,10 +35,12 @@ mod tree;
 mod ui;
 mod view;
 
-pub use anim::{Animate, Animated, Easing, Interpolate, Look, Spring, Transition, animated, look, motion};
+pub use anim::{
+    Animate, Animated, Easing, Interpolate, Look, Spring, Transition, animated, look, motion,
+};
+pub use bind::{Bind, Convert, IntoBind};
 #[doc(hidden)]
 pub use bind::{FromAnimated, FromFn, FromSignal, Static};
-pub use bind::{Bind, Convert, IntoBind};
 pub use shellous_image::{Fit, Image, ImageError};
 pub use shellous_text::{Font, FontError, set_default_font};
 pub use shellous_types::{Corner, KeyEvent, KeyState, Keysym, Modifiers};
@@ -46,7 +48,8 @@ pub use style::{Align, AlignSelf, Corners, Insets, Justify, Length, fill, fit, p
 pub use tree::{Damage, NodeId, ScrollEvent, UiStats, Visible};
 pub use ui::Ui;
 pub use view::{
-    BuildCx, Dynamic, Element, View, column, each, either, fillet, image, keyed, rect, row, show, spacer, text, zstack,
+    BuildCx, Dynamic, Element, View, column, each, either, fillet, image, keyed, rect, row, show,
+    spacer, text, zstack,
 };
 
 #[cfg(test)]

@@ -74,7 +74,10 @@ mod tests {
         let dev = (226u64 << 8) | 128;
         assert_eq!((dev_major(dev), dev_minor(dev)), (226, 128));
         // Large numbers use the high bits.
-        let dev = ((0x1234u64 & 0xfffff000) << 32) | ((0x1234 & 0xfff) << 8) | ((0x56789 & 0xffffff00) << 12) | (0x56789 & 0xff);
+        let dev = ((0x1234u64 & 0xfffff000) << 32)
+            | ((0x1234 & 0xfff) << 8)
+            | ((0x56789 & 0xffffff00) << 12)
+            | (0x56789 & 0xff);
         assert_eq!((dev_major(dev), dev_minor(dev)), (0x1234, 0x56789));
     }
 }

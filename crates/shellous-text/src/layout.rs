@@ -68,7 +68,11 @@ impl TextLayout {
                     let blank = cluster.info.is_whitespace();
                     for g in cluster.glyphs {
                         if !blank {
-                            glyphs.push(PlacedGlyph { glyph: g.id, x: pen + g.x, y: baseline - g.y });
+                            glyphs.push(PlacedGlyph {
+                                glyph: g.id,
+                                x: pen + g.x,
+                                y: baseline - g.y,
+                            });
                         }
                         pen += g.advance;
                     }
@@ -77,7 +81,13 @@ impl TextLayout {
             }
         });
 
-        Self { font: font.clone(), px, glyphs, width: width / scale, height: lines as f32 * line / scale }
+        Self {
+            font: font.clone(),
+            px,
+            glyphs,
+            width: width / scale,
+            height: lines as f32 * line / scale,
+        }
     }
 
     /// Measured width, logical pixels.

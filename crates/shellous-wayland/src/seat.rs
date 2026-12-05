@@ -9,7 +9,9 @@ use wayland_client::protocol::wl_registry::WlRegistry;
 use wayland_client::protocol::wl_seat::{self, WlSeat};
 use wayland_client::protocol::wl_touch::WlTouch;
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum};
-use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::{Shape, WpCursorShapeDeviceV1};
+use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::{
+    Shape, WpCursorShapeDeviceV1,
+};
 use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_manager_v1::WpCursorShapeManagerV1;
 
 use crate::event::WaylandEvent;
@@ -47,7 +49,7 @@ impl SeatManager {
         registry: &WlRegistry,
         name: u32,
         version: u32,
-        qh: &QueueHandle<WaylandState>
+        qh: &QueueHandle<WaylandState>,
     ) -> SeatId {
         let id = SeatId(name);
         let proxy = registry.bind::<WlSeat, _, _>(name, version.min(MAX_SEAT_VERSION), qh, id);
@@ -110,7 +112,11 @@ fn sync_device<T>(
 ) {
     match (wanted, slot.is_some()) {
         (true, false) => *slot = Some(create()),
-        (false, true) => if let Some(device) = slot.take() { release(device) },
+        (false, true) => {
+            if let Some(device) = slot.take() {
+                release(device)
+            }
+        }
         _ => {}
     }
 }
@@ -144,9 +150,9 @@ impl Seat {
         queue_handle: &QueueHandle<WaylandState>,
         id: SeatId,
     ) {
-        let pointer_wanted  = capabilities.contains(wl_seat::Capability::Pointer);
+        let pointer_wanted = capabilities.contains(wl_seat::Capability::Pointer);
         let keyboard_wanted = capabilities.contains(wl_seat::Capability::Keyboard);
-        let touch_wanted    = capabilities.contains(wl_seat::Capability::Touch);
+        let touch_wanted = capabilities.contains(wl_seat::Capability::Touch);
 
         sync_device(
             &mut self.pointer,
@@ -173,8 +179,12 @@ impl Seat {
             |t| release_v3(&t, WlTouch::release),
         );
 
-        if !pointer_wanted { self.pointer_focus = None; }
-        if !keyboard_wanted { self.keyboard_focus = None; }
+        if !pointer_wanted {
+            self.pointer_focus = None;
+        }
+        if !keyboard_wanted {
+            self.keyboard_focus = None;
+        }
 
         self.info.pointer = pointer_wanted;
         self.info.keyboard = keyboard_wanted;
@@ -237,7 +247,7 @@ impl Dispatch<WlSeat, SeatId> for WaylandState {
         event: wl_seat::Event,
         id: &SeatId,
         _conn: &Connection,
-        qh: &QueueHandle<Self>
+        qh: &QueueHandle<Self>,
     ) {
         let id = *id;
         let Some((seat, globals)) = state.seat_and_globals(id) else { return };
@@ -254,12 +264,10 @@ impl Dispatch<WlSeat, SeatId> for WaylandState {
 
         let first = seat.first_announcement();
         let info = seat.info().clone();
-        state.push_event(
-            if first {
-                WaylandEvent::SeatAdded { id, info }
-            } else {
-                WaylandEvent::SeatChanged { id, info }
-            }
-        );
+        state.push_event(if first {
+            WaylandEvent::SeatAdded { id, info }
+        } else {
+            WaylandEvent::SeatChanged { id, info }
+        });
     }
 }

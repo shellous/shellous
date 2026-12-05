@@ -7,7 +7,10 @@ use std::hint::black_box;
 
 use super::*;
 
-static FONT: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../shellous/examples/assets/Satoshi-Regular.otf"));
+static FONT: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../shellous/examples/assets/Satoshi-Regular.otf"
+));
 
 /// One 60 Hz frame.
 const FRAME: Duration = Duration::from_micros(16_667);
@@ -33,11 +36,18 @@ fn leave(e: Element) -> Element {
 /// The bar's right panel: a title swapped by `keyed`, and a battery gauge.
 fn panel(font: &Font, title: Signal<Option<String>>) -> Element {
     let font_title = font.clone();
-    let title = keyed(title, move |t| leave(appear(text(t).font(&font_title).font_size(12).color(BLUE))));
+    let title =
+        keyed(title, move |t| leave(appear(text(t).font(&font_title).font_size(12).color(BLUE))));
     let battery = row()
         .gap(6)
         .align(Align::Center)
-        .child(row().size(22, 12).padding(2).border(1.5, BLUE).child(rect().width(pct(80.0)).background(BLUE)))
+        .child(
+            row()
+                .size(22, 12)
+                .padding(2)
+                .border(1.5, BLUE)
+                .child(rect().width(pct(80.0)).background(BLUE)),
+        )
         .child(text("80%").font(font).font_size(12).color(BLUE));
     zstack().align(Align::Start).child(
         glide(row().height(32).padding((10, 0)).gap(8).align(Align::Center).background(RED))
@@ -100,7 +110,13 @@ fn measure_swap(font: &Font) -> Swap {
             break;
         }
     }
-    Swap { measured_mid, allocs_mid, rebuilds: ui.stats().rebuilds - before.rebuilds, peak_quads, frames }
+    Swap {
+        measured_mid,
+        allocs_mid,
+        rebuilds: ui.stats().rebuilds - before.rebuilds,
+        peak_quads,
+        frames,
+    }
 }
 
 /// Mean time per frame over 1000 frames spread across one glide (M3).
@@ -109,7 +125,8 @@ fn glide_frame_time(font: &Font) -> Duration {
     let mut ui = Ui::new(panel(font, title));
     let mut now = settle(&mut ui, Instant::now());
     // Warm the glyph cache for both titles, then glide between them.
-    let (short, long) = (String::from("Terminal"), String::from("Firefox — A much longer page title"));
+    let (short, long) =
+        (String::from("Terminal"), String::from("Firefox — A much longer page title"));
     title.set(Some(long.clone()));
     now = settle(&mut ui, now);
     title.set(Some(short));
@@ -140,7 +157,8 @@ fn build_allocs(font: &Font) -> (usize, usize) {
 /// animating (M8).
 fn static_tree_frame_time() -> Duration {
     let width = signal(10u32);
-    let rows = (0..20).map(|_| row().gap(2).children((0..9).map(|_| rect().size(8, 8).background(BLUE))));
+    let rows =
+        (0..20).map(|_| row().gap(2).children((0..9).map(|_| rect().size(8, 8).background(BLUE))));
     let mut ui = Ui::new(
         column().padding(4).gap(2).child(rect().size(width, 4).background(RED)).children(rows),
     );
@@ -177,13 +195,25 @@ fn perf_animation_report() {
     println!();
     println!("| #  | metric                                   | value |");
     println!("|----|------------------------------------------|-------|");
-    println!("| M1 | size_of::<Node>() bytes                  | {} |", std::mem::size_of::<crate::tree::Node>());
+    println!(
+        "| M1 | size_of::<Node>() bytes                  | {} |",
+        std::mem::size_of::<crate::tree::Node>()
+    );
     println!("| M2 | nodes measured, mid-glide frame          | {} |", swap.measured_mid);
-    println!("| M3 | paint time per glide frame (median of 5) | {:.1} µs |", glide.as_secs_f64() * 1e6);
+    println!(
+        "| M3 | paint time per glide frame (median of 5) | {:.1} µs |",
+        glide.as_secs_f64() * 1e6
+    );
     println!("| M4 | allocations, mid-glide frame             | {} |", swap.allocs_mid);
-    println!("| M5 | allocations to build text: plain / anim  | {plain} / {animated} (+{}) |", animated - plain);
+    println!(
+        "| M5 | allocations to build text: plain / anim  | {plain} / {animated} (+{}) |",
+        animated - plain
+    );
     println!("| M6 | rebuilds per title swap                  | {} |", swap.rebuilds);
     println!("| M7 | peak quads during swap                   | {} |", swap.peak_quads);
-    println!("| M8 | 200-node relayout frame (median of 5)    | {:.1} µs |", still.as_secs_f64() * 1e6);
+    println!(
+        "| M8 | 200-node relayout frame (median of 5)    | {:.1} µs |",
+        still.as_secs_f64() * 1e6
+    );
     println!("| M9 | frames after swap until idle (60 Hz)     | {} |", swap.frames);
 }

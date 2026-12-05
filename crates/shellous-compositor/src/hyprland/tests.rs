@@ -14,12 +14,24 @@ use super::*;
 #[test]
 fn parses_events() {
     assert_eq!(parse("workspacev2>>3,3"), Event::Workspace(3));
-    assert_eq!(parse("focusedmonv2>>DP-1,7"), Event::FocusedMonitor { name: "DP-1", workspace: Some(7) });
-    assert_eq!(parse("activewindow>>kitty,a, b"), Event::ActiveWindow { class: "kitty", title: "a, b" });
+    assert_eq!(
+        parse("focusedmonv2>>DP-1,7"),
+        Event::FocusedMonitor { name: "DP-1", workspace: Some(7) }
+    );
+    assert_eq!(
+        parse("activewindow>>kitty,a, b"),
+        Event::ActiveWindow { class: "kitty", title: "a, b" }
+    );
     assert_eq!(parse("activewindow>>,"), Event::ActiveWindow { class: "", title: "" });
-    assert_eq!(parse("activewindowv2>>5a2d79744700"), Event::ActiveWindowAddress(Some(0x5a2d_7974_4700)));
+    assert_eq!(
+        parse("activewindowv2>>5a2d79744700"),
+        Event::ActiveWindowAddress(Some(0x5a2d_7974_4700))
+    );
     assert_eq!(parse("activewindowv2>>"), Event::ActiveWindowAddress(None));
-    assert_eq!(parse("windowtitlev2>>ab,x>>y"), Event::WindowTitle { address: 0xab, title: "x>>y" });
+    assert_eq!(
+        parse("windowtitlev2>>ab,x>>y"),
+        Event::WindowTitle { address: 0xab, title: "x>>y" }
+    );
     assert_eq!(parse("openwindow>>ab,1,kitty,t"), Event::Workspaces);
     assert_eq!(parse("monitoraddedv2>>1,DP-2,desc"), Event::Monitors);
     assert_eq!(parse("submap>>"), Event::Ignored);
@@ -38,8 +50,7 @@ struct Fake {
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
-const MONITORS: &str =
-    r#"[{"name":"A","focused":true,"activeWorkspace":{"id":1}},{"name":"B","focused":false,"activeWorkspace":{"id":2}}]"#;
+const MONITORS: &str = r#"[{"name":"A","focused":true,"activeWorkspace":{"id":1}},{"name":"B","focused":false,"activeWorkspace":{"id":2}}]"#;
 
 /// Starts the fake and connects to it. Returns the fake, the state and a
 /// loop with the source inserted.
@@ -68,7 +79,9 @@ fn start() -> (Fake, Compositor, EventLoop<'static, ()>) {
             let reply = match command.as_str() {
                 "j/workspaces" => ws.lock().unwrap().clone(),
                 "j/monitors" => MONITORS.to_owned(),
-                "j/activewindow" => r#"{"address":"0xab","class":"kitty","title":"shell"}"#.to_owned(),
+                "j/activewindow" => {
+                    r#"{"address":"0xab","class":"kitty","title":"shell"}"#.to_owned()
+                }
                 c if c.starts_with("dispatch hl.dsp.") => "ok".to_owned(),
                 _ => "unknown request".to_owned(),
             };
@@ -115,7 +128,10 @@ fn snapshot_on_connect() {
     assert_eq!(wm.active_workspace().get_untracked(), Some(1));
     assert_eq!(wm.active_workspace_on("B").get_untracked(), Some(2));
     let window = wm.active_window().get_untracked().unwrap();
-    assert_eq!((window.address, window.class.as_str(), window.title.as_str()), (0xab, "kitty", "shell"));
+    assert_eq!(
+        (window.address, window.class.as_str(), window.title.as_str()),
+        (0xab, "kitty", "shell")
+    );
 }
 
 #[test]
@@ -152,8 +168,12 @@ fn partial_lines_wait_for_the_rest() {
 #[test]
 fn structural_events_refetch_once_per_batch() {
     let (mut fake, wm, mut event_loop) = start();
-    *fake.workspaces.lock().unwrap() = r#"[{"id":1,"name":"1","monitor":"A","windows":4}]"#.to_owned();
-    fake.send("openwindow>>cd,1,kitty,t\ncreateworkspacev2>>3,3\ndestroyworkspacev2>>2,2\n", &mut event_loop);
+    *fake.workspaces.lock().unwrap() =
+        r#"[{"id":1,"name":"1","monitor":"A","windows":4}]"#.to_owned();
+    fake.send(
+        "openwindow>>cd,1,kitty,t\ncreateworkspacev2>>3,3\ndestroyworkspacev2>>2,2\n",
+        &mut event_loop,
+    );
     assert_eq!(fake.requests(), ["j/workspaces"]);
     let ws = wm.workspaces().get_untracked();
     assert_eq!((ws.len(), ws[0].windows), (1, 4));
@@ -174,7 +194,10 @@ fn unchanged_state_notifies_nothing() {
 
     // Same workspace again, a refetch with identical JSON, the focused
     // output re-reporting itself, and a title change of an unfocused window.
-    fake.send("workspacev2>>1,1\nrenameworkspace>>1,1\nfocusedmonv2>>A,1\nwindowtitlev2>>ff,x\n", &mut event_loop);
+    fake.send(
+        "workspacev2>>1,1\nrenameworkspace>>1,1\nfocusedmonv2>>A,1\nwindowtitlev2>>ff,x\n",
+        &mut event_loop,
+    );
     assert_eq!(runs.get_untracked(), base);
 
     fake.send("workspacev2>>2,2\n", &mut event_loop);
@@ -186,7 +209,10 @@ fn focus_workspace_dispatches_lua() {
     let (fake, wm, _loop) = start();
     wm.focus_workspace(3);
     wm.focus_workspace(4);
-    assert_eq!(fake.requests(), ["dispatch hl.dsp.focus({workspace = 3})", "dispatch hl.dsp.focus({workspace = 4})"]);
+    assert_eq!(
+        fake.requests(),
+        ["dispatch hl.dsp.focus({workspace = 3})", "dispatch hl.dsp.focus({workspace = 4})"]
+    );
 }
 
 #[test]

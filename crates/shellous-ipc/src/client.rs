@@ -78,7 +78,8 @@ Bind a key to an action in your compositor's config, e.g.
 /// commands (`myshell msg wallpapers`).
 pub fn cli(args: impl IntoIterator<Item = OsString>) -> ExitCode {
     let args = args.into_iter().map(|a| a.to_string_lossy().into_owned()).collect();
-    let code = run_cli(socket_dir(), args, &mut std::io::stdout().lock(), &mut std::io::stderr().lock());
+    let code =
+        run_cli(socket_dir(), args, &mut std::io::stdout().lock(), &mut std::io::stderr().lock());
     ExitCode::from(code)
 }
 
@@ -145,8 +146,10 @@ pub(crate) fn run_cli(
             return 1;
         }
     };
-    let shells: Vec<RunningShell> =
-        running_in(&dir).into_iter().filter(|s| instance.as_ref().is_none_or(|id| *id == s.app_id)).collect();
+    let shells: Vec<RunningShell> = running_in(&dir)
+        .into_iter()
+        .filter(|s| instance.as_ref().is_none_or(|id| *id == s.app_id))
+        .collect();
 
     let mut done = 0;
     let mut failed = false;
@@ -183,7 +186,9 @@ pub(crate) fn run_cli(
     if done == 0 && !failed {
         let message = match (&request, &instance) {
             (_, Some(id)) if shells.is_empty() => format!("no running shell with app id '{id}'"),
-            (Request::Run { action, .. }, Some(id)) => format!("'{id}' has no action '{action}' (see `shellous list`)"),
+            (Request::Run { action, .. }, Some(id)) => {
+                format!("'{id}' has no action '{action}' (see `shellous list`)")
+            }
             (Request::Run { action, .. }, None) => {
                 format!("no running shell offers action '{action}' (see `shellous list`)")
             }

@@ -30,9 +30,9 @@
 //!
 //! Any other failure replies `error: <message>`.
 
+pub mod client;
 #[cfg(feature = "server")]
 mod server;
-pub mod client;
 
 #[cfg(test)]
 mod tests;
@@ -57,7 +57,9 @@ pub enum IpcError {
     #[error("XDG_RUNTIME_DIR is not set: no place for the shell's socket")]
     NoRuntimeDir,
 
-    #[error("'{0}' is not a valid name: use 1-64 of A-Z a-z 0-9 . _ -, starting with a letter or digit")]
+    #[error(
+        "'{0}' is not a valid name: use 1-64 of A-Z a-z 0-9 . _ -, starting with a letter or digit"
+    )]
     InvalidName(String),
 
     #[error("another shell with app id '{0}' is running")]
@@ -93,22 +95,27 @@ pub enum Reply {
 impl Request {
     pub fn encode(&self) -> Vec<u8> {
         let fields: Vec<&str> = match self {
-            Self::Run { action, args } => {
-                ["run", action.as_str()].into_iter().chain(args.iter().map(String::as_str)).collect()
-            }
+            Self::Run { action, args } => ["run", action.as_str()]
+                .into_iter()
+                .chain(args.iter().map(String::as_str))
+                .collect(),
             Self::List => vec!["list"],
         };
         fields.join("\0").into_bytes()
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self, IpcError> {
-        let text = std::str::from_utf8(bytes).map_err(|_| IpcError::Protocol("not UTF-8".into()))?;
+        let text =
+            std::str::from_utf8(bytes).map_err(|_| IpcError::Protocol("not UTF-8".into()))?;
         let mut fields = text.split('\0');
         match fields.next() {
             Some("run") => {
                 let action = fields.next().filter(|a| !a.is_empty());
                 let action = action.ok_or_else(|| IpcError::Protocol("run: no action".into()))?;
-                Ok(Self::Run { action: action.to_owned(), args: fields.map(str::to_owned).collect() })
+                Ok(Self::Run {
+                    action: action.to_owned(),
+                    args: fields.map(str::to_owned).collect(),
+                })
             }
             Some("list") => Ok(Self::List),
             Some("") | None => Err(IpcError::Protocol("empty request".into())),
@@ -158,9 +165,11 @@ pub fn validate_name(name: &str) -> Result<(), IpcError> {
 
 /// Where the shells of this compositor session put their sockets.
 pub fn socket_dir() -> Result<PathBuf, IpcError> {
-    let runtime = env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty()).ok_or(IpcError::NoRuntimeDir)?;
+    let runtime =
+        env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty()).ok_or(IpcError::NoRuntimeDir)?;
     // WAYLAND_DISPLAY may be an absolute path: flatten it to one component.
-    let display = env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| "wayland-0".to_owned()).replace('/', "_");
+    let display =
+        env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| "wayland-0".to_owned()).replace('/', "_");
     Ok(PathBuf::from(runtime).join("shellous").join(display))
 }
 

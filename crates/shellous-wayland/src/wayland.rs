@@ -4,7 +4,9 @@
 use std::io::ErrorKind;
 use std::ptr::NonNull;
 
-use raw_window_handle::{DisplayHandle, HandleError, HasDisplayHandle, RawDisplayHandle, WaylandDisplayHandle};
+use raw_window_handle::{
+    DisplayHandle, HandleError, HasDisplayHandle, RawDisplayHandle, WaylandDisplayHandle,
+};
 use shellous_types::Rect;
 use wayland_client::backend::WaylandError as BackendError;
 use wayland_client::globals::registry_queue_init;
@@ -47,24 +49,19 @@ impl Wayland {
     pub fn connect() -> Result<Self, WaylandError> {
         let connection = Connection::connect_to_env()?;
 
-        let (global_list, mut event_queue) =
-            registry_queue_init::<WaylandState>(&connection)?;
+        let (global_list, mut event_queue) = registry_queue_init::<WaylandState>(&connection)?;
 
         let queue_handle = event_queue.handle();
         let mut state = WaylandState::new(&global_list, queue_handle)?;
-        let main_device = crate::dmabuf::query_main_device(&global_list, &mut event_queue, &mut state)?;
+        let main_device =
+            crate::dmabuf::query_main_device(&global_list, &mut event_queue, &mut state)?;
 
         tracing::info!(
             display = std::env::var("WAYLAND_DISPLAY").as_deref().unwrap_or("wayland-0"),
             "connected to compositor"
         );
 
-        Ok(Self {
-            connection,
-            event_queue,
-            state,
-            main_device,
-        })
+        Ok(Self { connection, event_queue, state, main_device })
     }
 
     /// A `calloop` source that wakes the loop when Wayland events arrive and
@@ -114,7 +111,10 @@ impl Wayland {
         self.main_device
     }
 
-    pub fn create_surface(&mut self, config: impl Into<SurfaceConfig>) -> Result<SurfaceId, WaylandError> {
+    pub fn create_surface(
+        &mut self,
+        config: impl Into<SurfaceConfig>,
+    ) -> Result<SurfaceId, WaylandError> {
         self.state.create_surface(config.into())
     }
 
@@ -139,13 +139,21 @@ impl Wayland {
 
     /// Area the compositor can treat as fully opaque, so it skips drawing
     /// what is behind it. `None` means nothing is opaque. Applied on commit.
-    pub fn set_opaque_region(&self, id: SurfaceId, rects: Option<&[Rect]>) -> Result<(), WaylandError> {
+    pub fn set_opaque_region(
+        &self,
+        id: SurfaceId,
+        rects: Option<&[Rect]>,
+    ) -> Result<(), WaylandError> {
         self.state.set_region(id, RegionKind::Opaque, rects)
     }
 
     /// Area that receives pointer and touch input. `None` means the whole
     /// surface; `Some(&[])` makes it click-through. Applied on commit.
-    pub fn set_input_region(&self, id: SurfaceId, rects: Option<&[Rect]>) -> Result<(), WaylandError> {
+    pub fn set_input_region(
+        &self,
+        id: SurfaceId,
+        rects: Option<&[Rect]>,
+    ) -> Result<(), WaylandError> {
         self.state.set_region(id, RegionKind::Input, rects)
     }
 

@@ -270,7 +270,8 @@ fn mark_subscribers(rt: &mut Runtime, id: NodeId, state: State, skip: Option<Nod
     let Some(node) = nodes.get(id) else { return };
     // Pushed in reverse so nodes are visited, and effects queued, in
     // subscription order.
-    mark_stack.extend(node.subscribers.iter().rev().filter(|&&s| Some(s) != skip).map(|&s| (s, state)));
+    mark_stack
+        .extend(node.subscribers.iter().rev().filter(|&&s| Some(s) != skip).map(|&s| (s, state)));
 
     while let Some((id, state)) = mark_stack.pop() {
         let Some(node) = nodes.get_mut(id) else { continue };
@@ -281,7 +282,9 @@ fn mark_subscribers(rt: &mut Runtime, id: NodeId, state: State, skip: Option<Nod
         node.state = state;
         match node.kind {
             Kind::Effect | Kind::Observer | Kind::Binding if was_clean => pending.push_back(id),
-            Kind::Memo => mark_stack.extend(node.subscribers.iter().rev().map(|&s| (s, State::Check))),
+            Kind::Memo => {
+                mark_stack.extend(node.subscribers.iter().rev().map(|&s| (s, State::Check)))
+            }
             _ => {}
         }
     }

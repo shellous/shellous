@@ -38,7 +38,12 @@ impl Rgba {
     /// Linear blend: `t = 0` gives `self`, `t = 1` gives `other`.
     pub fn lerp(self, other: Self, t: f32) -> Self {
         let mix = |a: f32, b: f32| a + (b - a) * t;
-        Self::new(mix(self.r, other.r), mix(self.g, other.g), mix(self.b, other.b), mix(self.a, other.a))
+        Self::new(
+            mix(self.r, other.r),
+            mix(self.g, other.g),
+            mix(self.b, other.b),
+            mix(self.a, other.a),
+        )
     }
 }
 

@@ -84,7 +84,12 @@ impl Quad {
 
     /// A filled rect. `color` is straight alpha; it is premultiplied here.
     pub fn new(x: f32, y: f32, width: f32, height: f32, color: Rgba) -> Self {
-        Self { rect: [x, y, width, height], color: premul(color), kind: Self::RECT, ..Self::default() }
+        Self {
+            rect: [x, y, width, height],
+            color: premul(color),
+            kind: Self::RECT,
+            ..Self::default()
+        }
     }
 
     /// A glyph bitmap drawn from the atlas at `uv`, tinted with `color`.
@@ -106,7 +111,13 @@ impl Quad {
             Corner::BottomLeft => 3.0,
         };
         let data = [corner, 0.0, 0.0, 0.0];
-        Self { rect: [x, y, width, height], color: premul(color), data, kind: Self::FILLET, ..Self::default() }
+        Self {
+            rect: [x, y, width, height],
+            color: premul(color),
+            data,
+            kind: Self::FILLET,
+            ..Self::default()
+        }
     }
 
     /// The same radius on every corner.
@@ -116,7 +127,10 @@ impl Quad {
 
     /// Corner radii: top-left, top-right, bottom-right, bottom-left.
     pub fn radii(mut self, radii: [f32; 4]) -> Self {
-        debug_assert!(matches!(self.base_kind(), Self::RECT | Self::IMAGE), "only rects and images have corners");
+        debug_assert!(
+            matches!(self.base_kind(), Self::RECT | Self::IMAGE),
+            "only rects and images have corners"
+        );
         self.data = radii;
         self
     }
@@ -134,7 +148,10 @@ impl Quad {
     /// margin): it need not be drawn at all.
     pub fn clipped(mut self, clip: [f32; 4]) -> Option<Self> {
         let [x, y, w, h] = self.rect;
-        let outside = x + w + 1.0 <= clip[0] || y + h + 1.0 <= clip[1] || x - 1.0 >= clip[2] || y - 1.0 >= clip[3];
+        let outside = x + w + 1.0 <= clip[0]
+            || y + h + 1.0 <= clip[1]
+            || x - 1.0 >= clip[2]
+            || y - 1.0 >= clip[3];
         if outside || clip[2] <= clip[0] || clip[3] <= clip[1] {
             return None;
         }
@@ -347,8 +364,22 @@ unsafe fn point_attributes(gl: &Gles2, first: usize) {
     unsafe {
         gl.VertexAttribPointer(0, 4, gl::FLOAT, gl::FALSE, stride, at(offset_of!(Quad, rect)));
         gl.VertexAttribPointer(1, 4, gl::FLOAT, gl::FALSE, stride, at(offset_of!(Quad, color)));
-        gl.VertexAttribPointer(2, 4, gl::FLOAT, gl::FALSE, stride, at(offset_of!(Quad, border_color)));
-        gl.VertexAttribPointer(3, 1, gl::FLOAT, gl::FALSE, stride, at(offset_of!(Quad, border_width)));
+        gl.VertexAttribPointer(
+            2,
+            4,
+            gl::FLOAT,
+            gl::FALSE,
+            stride,
+            at(offset_of!(Quad, border_color)),
+        );
+        gl.VertexAttribPointer(
+            3,
+            1,
+            gl::FLOAT,
+            gl::FALSE,
+            stride,
+            at(offset_of!(Quad, border_width)),
+        );
         gl.VertexAttribPointer(4, 4, gl::FLOAT, gl::FALSE, stride, at(offset_of!(Quad, data)));
         // An integer attribute: compared exactly in the shaders.
         gl.VertexAttribIPointer(5, 1, gl::UNSIGNED_INT, stride, at(offset_of!(Quad, kind)));
@@ -509,7 +540,12 @@ impl QuadRenderer {
             }
             // A fresh store every draw ("orphaning"): the driver need not
             // wait for the previous frame's draw to finish reading the old one.
-            gl.BufferData(gl::ARRAY_BUFFER, self.capacity as GLsizeiptr, ptr::null(), gl::STREAM_DRAW);
+            gl.BufferData(
+                gl::ARRAY_BUFFER,
+                self.capacity as GLsizeiptr,
+                ptr::null(),
+                gl::STREAM_DRAW,
+            );
             gl.BufferSubData(gl::ARRAY_BUFFER, 0, bytes as GLsizeiptr, quads.as_ptr().cast());
 
             // One draw per run of quads that needs at most one image
@@ -563,7 +599,9 @@ impl QuadRenderer {
             tracing::warn!(id, "image has no pixels to upload");
             return self.fallback(gl);
         };
-        let (Ok(w), Ok(h)) = (GLsizei::try_from(pixels.size.width), GLsizei::try_from(pixels.size.height)) else {
+        let (Ok(w), Ok(h)) =
+            (GLsizei::try_from(pixels.size.width), GLsizei::try_from(pixels.size.height))
+        else {
             return self.fallback(gl);
         };
         // SAFETY: a context is current; `pixels` holds `w * h` RGBA texels
@@ -668,7 +706,8 @@ unsafe fn link(gl: &Gles2, vs: GLuint, fs: GLuint) -> Result<GLuint, GfxError> {
         let mut ok = 0;
         gl.GetProgramiv(program, gl::LINK_STATUS, &mut ok);
         if ok == 0 {
-            let log = info_log(|len, written, buf| gl.GetProgramInfoLog(program, len, written, buf));
+            let log =
+                info_log(|len, written, buf| gl.GetProgramInfoLog(program, len, written, buf));
             gl.DeleteProgram(program);
             return Err(GfxError::Shader(log));
         }

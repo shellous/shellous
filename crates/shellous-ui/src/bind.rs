@@ -87,14 +87,18 @@ impl<A: Convert<f32>, B: Convert<f32>> Convert<Insets> for (A, B) {
 }
 
 /// `(left, top, right, bottom)` padding.
-impl<A: Convert<f32>, B: Convert<f32>, C: Convert<f32>, D: Convert<f32>> Convert<Insets> for (A, B, C, D) {
+impl<A: Convert<f32>, B: Convert<f32>, C: Convert<f32>, D: Convert<f32>> Convert<Insets>
+    for (A, B, C, D)
+{
     fn convert(self) -> Insets {
         Insets::new(self.0.convert(), self.1.convert(), self.2.convert(), self.3.convert())
     }
 }
 
 /// `(top_left, top_right, bottom_right, bottom_left)` corner radii.
-impl<A: Convert<f32>, B: Convert<f32>, C: Convert<f32>, D: Convert<f32>> Convert<Corners> for (A, B, C, D) {
+impl<A: Convert<f32>, B: Convert<f32>, C: Convert<f32>, D: Convert<f32>> Convert<Corners>
+    for (A, B, C, D)
+{
     fn convert(self) -> Corners {
         Corners::new(self.0.convert(), self.1.convert(), self.2.convert(), self.3.convert())
     }

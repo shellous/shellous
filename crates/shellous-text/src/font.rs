@@ -94,8 +94,8 @@ impl Font {
     }
 
     fn new(data: Data) -> Result<Self, FontError> {
-        let parsed =
-            swash::FontRef::from_index(data.bytes(), 0).ok_or(FontError::Parse("not a TrueType/OpenType font"))?;
+        let parsed = swash::FontRef::from_index(data.bytes(), 0)
+            .ok_or(FontError::Parse("not a TrueType/OpenType font"))?;
         let (offset, key) = (parsed.offset, parsed.key);
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         Ok(Self { inner: Rc::new(FontInner { id, data, offset, key }) })
@@ -112,7 +112,11 @@ impl Font {
     }
 
     pub(crate) fn swash(&self) -> swash::FontRef<'_> {
-        swash::FontRef { data: self.inner.data.bytes(), offset: self.inner.offset, key: self.inner.key }
+        swash::FontRef {
+            data: self.inner.data.bytes(),
+            offset: self.inner.offset,
+            key: self.inner.key,
+        }
     }
 }
 
@@ -126,7 +130,11 @@ impl Eq for Font {}
 
 impl fmt::Debug for Font {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let family = self.swash().localized_strings().find_by_id(swash::StringId::Family, None).map(|s| s.to_string());
+        let family = self
+            .swash()
+            .localized_strings()
+            .find_by_id(swash::StringId::Family, None)
+            .map(|s| s.to_string());
         f.debug_struct("Font").field("id", &self.id()).field("family", &family).finish()
     }
 }

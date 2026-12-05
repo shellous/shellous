@@ -29,9 +29,10 @@ use std::time::Duration;
 use chrono::{Local, Timelike};
 use shellous::calloop::timer::{TimeoutAction, Timer};
 use shellous::{
-    Align, Animate, App, Battery, BatteryService, BatteryStatus, Compositor, CompositorService, Corner, Corners,
-    Element, Font, Justify, Layer, LayerAnchor, LayerConfig, Memo, OutputInfo, ReadSignal, Rgba, Signal, Size, View, Workspace, WorkspaceId,
-    animated, column, each, fillet, fit, keyed, look, memo, motion, pct, rect, row, set_default_font, show, signal, text, zstack,
+    Align, Animate, App, Battery, BatteryService, BatteryStatus, Compositor, CompositorService,
+    Corner, Corners, Element, Font, Justify, Layer, LayerAnchor, LayerConfig, Memo, OutputInfo,
+    ReadSignal, Rgba, Signal, Size, View, Workspace, WorkspaceId, animated, column, each, fillet,
+    fit, keyed, look, memo, motion, pct, rect, row, set_default_font, show, signal, text, zstack,
 };
 
 const BAR_HEIGHT: u32 = 32;
@@ -51,7 +52,8 @@ const GREEN: Rgba = Rgba::hex(0xa6e3a1ff);
 /// The bar's font, built into the binary: no file lookup at startup, and the
 /// font is exactly the one picked here. A small font with only the scripts
 /// the bar shows keeps memory low (Satoshi Regular is 49 KB).
-static FONT: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/assets/Satoshi-Regular.otf"));
+static FONT: &[u8] =
+    include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/assets/Satoshi-Regular.otf"));
 
 /// One bar. Signals and memos created here belong to this bar and are
 /// disposed with it; `clock`, `wm` and `power` are shared by all bars.
@@ -79,7 +81,10 @@ fn bar(
                 .child(
                     row()
                         .align(Align::Start)
-                        .child(panel(Corners::bottom_right(R)).children(wm.map(|wm| workspaces(wm, output))))
+                        .child(
+                            panel(Corners::bottom_right(R))
+                                .children(wm.map(|wm| workspaces(wm, output))),
+                        )
                         .child(fillet(Corner::TopLeft, R).background(BASE)),
                 )
                 .child(fillet(Corner::TopLeft, R).background(BASE)),
@@ -90,7 +95,11 @@ fn bar(
                 .align(Align::Start)
                 .align_self((Align::Center, Align::Start))
                 .child(fillet(Corner::TopRight, R).background(BASE))
-                .child(panel(Corners::bottom(R)).padding((16, 0)).child(text(clock).font_size(13).color(TEXT)))
+                .child(
+                    panel(Corners::bottom(R))
+                        .padding((16, 0))
+                        .child(text(clock).font_size(13).color(TEXT)),
+                )
                 .child(fillet(Corner::TopLeft, R).background(BASE)),
         )
         .child(
@@ -120,7 +129,13 @@ fn bar(
 
 /// A dark panel as tall as the bar, its children in a centered row.
 fn panel(radius: Corners) -> Element {
-    row().height(BAR_HEIGHT).padding((10, 0)).gap(8).align(Align::Center).background(BASE).radius(radius)
+    row()
+        .height(BAR_HEIGHT)
+        .padding((10, 0))
+        .gap(8)
+        .align(Align::Center)
+        .background(BASE)
+        .radius(radius)
 }
 
 /// The battery: a small gauge and the charge in percent, green while
@@ -133,27 +148,20 @@ fn battery(battery: Battery) -> impl View {
         _ if percent.get() <= 15 => RED,
         _ => TEXT,
     });
-    let gauge = move || {
-        let color = animated(move || color.get(), motion::NORMAL);
-        row()
-            .gap(1)
-            .align(Align::Center)
-            .child(
-                row()
-                    .size(22, 12)
-                    .padding(2)
-                    .radius(3)
-                    .border(1.5, color)
-                    .child(
-                        rect()
-                            .width(move || pct(percent.get()))
-                            .radius(1)
-                            .background(color),
+    let gauge =
+        move || {
+            let color = animated(move || color.get(), motion::NORMAL);
+            row()
+                .gap(1)
+                .align(Align::Center)
+                .child(
+                    row().size(22, 12).padding(2).radius(3).border(1.5, color).child(
+                        rect().width(move || pct(percent.get())).radius(1).background(color),
                     ),
-            )
-            // The terminal nub.
-            .child(rect().size(2, 5).radius(1).background(color))
-    };
+                )
+                // The terminal nub.
+                .child(rect().size(2, 5).radius(1).background(color))
+        };
     show(battery.present(), move || {
         row()
             .gap(6)
@@ -169,30 +177,37 @@ fn workspaces(wm: Compositor, output: String) -> impl View {
     let all = wm.workspaces();
     // Recomputed only when the compositor's list changes (rarely).
     let here = memo(move || {
-        all.with(|ws| ws.iter().filter(|w| w.monitor.as_deref() == Some(output.as_str())).cloned().collect::<Vec<_>>())
+        all.with(|ws| {
+            ws.iter()
+                .filter(|w| w.monitor.as_deref() == Some(output.as_str()))
+                .cloned()
+                .collect::<Vec<_>>()
+        })
     });
-    row()
-        .gap(4)
-        .align(Align::Center)
-        .child(each(here, |w| w.id, move |w| workspace(w, active, wm)))
+    row().gap(4).align(Align::Center).child(each(here, |w| w.id, move |w| workspace(w, active, wm)))
 }
 
-fn workspace(ws: ReadSignal<Workspace>, active: Memo<Option<WorkspaceId>>, wm: Compositor) -> impl View {
+fn workspace(
+    ws: ReadSignal<Workspace>,
+    active: Memo<Option<WorkspaceId>>,
+    wm: Compositor,
+) -> impl View {
     let id = ws.with_untracked(|w| w.id);
     // Only the pills whose active state flips update when `active` changes.
     let is_active = memo(move || active.get() == Some(id));
-    let pill = zstack()
-        .align(Align::Center)
-        .height(20)
-        .width((move || if is_active.get() { 36 } else { 20 }).spring())
-        .radius(8)
-        .background((move || if is_active.get() { ACCENT } else { SURFACE }).animate(motion::NORMAL))
-        .on_click(move || wm.focus_workspace(id))
-        .child(
-            text(move || ws.with(|w| w.name.clone()))
-                .font_size(11)
-                .color((move || if is_active.get() { BASE } else { TEXT }).animate(motion::NORMAL)),
-        );
+    let pill =
+        zstack()
+            .align(Align::Center)
+            .height(20)
+            .width((move || if is_active.get() { 36 } else { 20 }).spring())
+            .radius(8)
+            .background(
+                (move || if is_active.get() { ACCENT } else { SURFACE }).animate(motion::NORMAL),
+            )
+            .on_click(move || wm.focus_workspace(id))
+            .child(text(move || ws.with(|w| w.name.clone())).font_size(11).color(
+                (move || if is_active.get() { BASE } else { TEXT }).animate(motion::NORMAL),
+            ));
 
     // A red dot in the pill's corner while the workspace has a fullscreen
     // window, drawn on top of it.
@@ -207,7 +222,9 @@ fn workspace(ws: ReadSignal<Workspace>, active: Memo<Option<WorkspaceId>>, wm: C
 /// while the panel glides to its width; no window, no title (and no gap).
 fn title(wm: Compositor) -> impl View {
     let window = wm.active_window();
-    let title = memo(move || window.with(|w| w.as_ref().map(|w| shorten(&w.title)).filter(|t| !t.is_empty())));
+    let title = memo(move || {
+        window.with(|w| w.as_ref().map(|w| shorten(&w.title)).filter(|t| !t.is_empty()))
+    });
     keyed(title, |title| {
         text(title)
             .font_size(12)
@@ -244,8 +261,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut app = App::new()?;
     // Workspaces and the window title need the compositor service; without
     // it the bar shows the clock and battery only.
-    let wm = app.service(CompositorService).inspect_err(|error| tracing::warn!(%error, "no compositor")).ok();
-    let power = app.service(BatteryService::default()).inspect_err(|error| tracing::warn!(%error, "no battery")).ok();
+    let wm = app
+        .service(CompositorService)
+        .inspect_err(|error| tracing::warn!(%error, "no compositor"))
+        .ok();
+    let power = app
+        .service(BatteryService::default())
+        .inspect_err(|error| tracing::warn!(%error, "no battery"))
+        .ok();
 
     let app = app.per_output(
         |output| {

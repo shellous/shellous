@@ -81,7 +81,12 @@ impl GlyphAtlas {
 
     /// The glyph's atlas entry, rasterizing it on first use. `Ok(None)` for
     /// glyphs without pixels.
-    pub fn glyph(&mut self, font: &Font, glyph: u16, px: f32) -> Result<Option<AtlasEntry>, AtlasFull> {
+    pub fn glyph(
+        &mut self,
+        font: &Font,
+        glyph: u16,
+        px: f32,
+    ) -> Result<Option<AtlasEntry>, AtlasFull> {
         let key = Key { font: font.id(), glyph, px_bits: px.to_bits() };
         if let Some(entry) = self.entries.get(&key) {
             return Ok(*entry);
@@ -91,7 +96,8 @@ impl GlyphAtlas {
         // glyph is drawn at this size; nothing about it is kept but the
         // bitmap below.
         let mut scaler = self.scaler.builder(font.swash()).size(px).hint(false).build();
-        let image = Render::new(&[Source::Outline]).format(Format::Alpha).render(&mut scaler, glyph);
+        let image =
+            Render::new(&[Source::Outline]).format(Format::Alpha).render(&mut scaler, glyph);
         self.rasterized += 1;
         let Some(image) = image else {
             self.entries.insert(key, None);

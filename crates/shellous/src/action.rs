@@ -33,7 +33,12 @@ pub(crate) struct Actions {
 
 impl Actions {
     pub(crate) fn new() -> Self {
-        Self { app_id: shellous_ipc::default_app_id(), list: Rc::default(), server: None, offered: false }
+        Self {
+            app_id: shellous_ipc::default_app_id(),
+            list: Rc::default(),
+            server: None,
+            offered: false,
+        }
     }
 
     /// # Panics
@@ -60,14 +65,19 @@ impl Actions {
 
     /// Opens the socket and registers the global shortcuts. Nothing to do
     /// without actions. Problems are logged: the shell runs without them.
-    pub(crate) fn start<D: 'static>(&mut self, handle: &LoopHandle<'static, D>, wayland: &mut Wayland) {
+    pub(crate) fn start<D: 'static>(
+        &mut self,
+        handle: &LoopHandle<'static, D>,
+        wayland: &mut Wayland,
+    ) {
         let names: Vec<String> = self.list.borrow().iter().map(|a| a.name.clone()).collect();
         if names.is_empty() {
             return;
         }
         let list = Rc::clone(&self.list);
-        let bound = shellous_ipc::socket_path(&self.app_id)
-            .and_then(|path| Server::bind(handle, &path, move |request, _: &mut D| answer(&list, request)));
+        let bound = shellous_ipc::socket_path(&self.app_id).and_then(|path| {
+            Server::bind(handle, &path, move |request, _: &mut D| answer(&list, request))
+        });
         match bound {
             Ok(server) => self.server = Some(server),
             Err(IpcError::Taken(_)) => {
@@ -80,13 +90,16 @@ impl Actions {
                 );
                 return;
             }
-            Err(error) => tracing::warn!(%error, "actions cannot be reached through `shellous msg`"),
+            Err(error) => {
+                tracing::warn!(%error, "actions cannot be reached through `shellous msg`")
+            }
         }
 
         self.offered = true;
         let mut shortcuts = false;
         for action in self.list.borrow().iter() {
-            shortcuts |= wayland.register_global_shortcut(&self.app_id, &action.name, &action.description);
+            shortcuts |=
+                wayland.register_global_shortcut(&self.app_id, &action.name, &action.description);
         }
         let actions = names.join(", ");
         if shortcuts {
@@ -98,7 +111,11 @@ impl Actions {
                 self.app_id
             );
         } else {
-            tracing::info!(app_id = self.app_id, actions, "actions ready: bind keys to `shellous msg <action>`");
+            tracing::info!(
+                app_id = self.app_id,
+                actions,
+                "actions ready: bind keys to `shellous msg <action>`"
+            );
         }
     }
 
@@ -122,7 +139,11 @@ fn answer(list: &RefCell<Vec<Action>>, request: Request) -> Reply {
             Reply::Ok(list.iter().map(|a| format!("{}\t{}\n", a.name, a.description)).collect())
         }
         Request::Run { action, args } => {
-            if run(list, &action, &args) { Reply::Ok(String::new()) } else { Reply::Unknown }
+            if run(list, &action, &args) {
+                Reply::Ok(String::new())
+            } else {
+                Reply::Unknown
+            }
         }
     }
 }

@@ -13,13 +13,14 @@ use shellous_reactive::{Observer, ReadSignal, Signal, batch, signal};
 use shellous_service::Service;
 use shellous_ui::{Damage, Ui, View};
 use shellous_wayland::{
-    IntoSurfaceConfig, KeyEvent, KeyState, LayerConfigBuilder, OutputId, OutputInfo, Rect, Rgba, ScrollSource,
-    SeatId, Size, SurfaceConfig, SurfaceId, Wayland, WaylandError, WaylandEvent,
+    IntoSurfaceConfig, KeyEvent, KeyState, LayerConfigBuilder, OutputId, OutputInfo, Rect, Rgba,
+    ScrollSource, SeatId, Size, SurfaceConfig, SurfaceId, Wayland, WaylandError, WaylandEvent,
 };
 use slotmap::SecondaryMap;
 
 use crate::action::Actions;
 use crate::error::{BoxError, Error};
+use crate::repaint::{DamageHistory, changed_rect};
 
 type EventFn<D> = Box<dyn FnMut(&mut Shell, &mut D, WaylandEvent) -> Result<(), BoxError>>;
 type DrawFn<D> = Box<dyn FnMut(&mut Frame<'_>, &mut D) -> Result<(), BoxError>>;
@@ -53,6 +54,9 @@ struct Slot {
     ui: Option<Ui>,
     /// Damage of the last frame, reused so presenting does not allocate.
     damage: Vec<Rect>,
+    /// What the last presented frames changed, newest first, for
+    /// repainting by buffer age (`None`: nothing).
+    history: DamageHistory,
     /// Opaque region last sent: whether the view was opaque, at what size.
     opaque: Option<(bool, Size)>,
 }
@@ -89,12 +93,16 @@ impl PerOutput {
                 None
             }
             WaylandEvent::OutputRemoved { id } => Some(*id),
-            WaylandEvent::SurfaceCloseRequested { id } => {
-                self.surfaces.iter().find(|(_, (surface, _))| surface == id).map(|(output, _)| *output)
-            }
+            WaylandEvent::SurfaceCloseRequested { id } => self
+                .surfaces
+                .iter()
+                .find(|(_, (surface, _))| surface == id)
+                .map(|(output, _)| *output),
             _ => None,
         };
-        if let Some((surface, info_signal)) = closed.and_then(|output| self.surfaces.remove(&output)) {
+        if let Some((surface, info_signal)) =
+            closed.and_then(|output| self.surfaces.remove(&output))
+        {
             shell.destroy_surface(surface)?;
             info_signal.dispose();
         }
@@ -150,15 +158,19 @@ impl Shell {
         let id = self.wayland.create_surface(config)?;
         let redraws = Rc::clone(&self.redraws);
         let observer = Observer::new(move || redraws.borrow_mut().push(id));
-        self.slots.insert(id, Slot {
-            gpu: None,
-            observer,
-            dirty: false,
-            animating: false,
-            ui: None,
-            damage: Vec::new(),
-            opaque: None,
-        });
+        self.slots.insert(
+            id,
+            Slot {
+                gpu: None,
+                observer,
+                dirty: false,
+                animating: false,
+                ui: None,
+                damage: Vec::new(),
+                history: DamageHistory::default(),
+                opaque: None,
+            },
+        );
         Ok(id)
     }
 
@@ -197,7 +209,10 @@ impl Shell {
 
     /// Back to the defaults: nothing opaque, input everywhere.
     fn reset_regions(&self, id: SurfaceId) {
-        let reset = self.wayland.set_opaque_region(id, None).and_then(|()| self.wayland.set_input_region(id, None));
+        let reset = self
+            .wayland
+            .set_opaque_region(id, None)
+            .and_then(|()| self.wayland.set_input_region(id, None));
         if let Err(error) = reset {
             tracing::warn!(?id, %error, "resetting surface regions failed");
         }
@@ -269,7 +284,8 @@ impl Shell {
     /// Library-side handling, before the user sees the event.
     fn preprocess(&mut self, event: &WaylandEvent) -> Result<(), Error> {
         match *event {
-            WaylandEvent::SurfaceConfigured { id, .. } | WaylandEvent::SurfaceScaleChanged { id, .. } => {
+            WaylandEvent::SurfaceConfigured { id, .. }
+            | WaylandEvent::SurfaceScaleChanged { id, .. } => {
                 self.sync_buffer(id)?;
             }
             WaylandEvent::SurfaceFrameReady { id, .. } => {
@@ -279,7 +295,8 @@ impl Shell {
             }
             // Pointer input goes to the mounted view. Handlers write signals;
             // the batch around event handling applies them once.
-            WaylandEvent::PointerEnter { surface, x, y, .. } | WaylandEvent::PointerMotion { surface, x, y, .. } => {
+            WaylandEvent::PointerEnter { surface, x, y, .. }
+            | WaylandEvent::PointerMotion { surface, x, y, .. } => {
                 if let Some(ui) = self.ui_mut(surface) {
                     ui.pointer_move(x, y);
                 }
@@ -416,14 +433,20 @@ impl<D: 'static> State<D> {
                 }
                 let held = self.repeat.held.as_ref();
                 match key.state {
-                    KeyState::Pressed if key.repeats => self.start_repeat(*seat, *surface, key, *time),
-                    KeyState::Released if held.is_some_and(|h| h.seat == *seat && h.key.code == key.code) => {
+                    KeyState::Pressed if key.repeats => {
+                        self.start_repeat(*seat, *surface, key, *time)
+                    }
+                    KeyState::Released
+                        if held.is_some_and(|h| h.seat == *seat && h.key.code == key.code) =>
+                    {
                         self.stop_repeat();
                     }
                     _ => {}
                 }
             }
-            WaylandEvent::KeyboardLeave { seat, .. } if self.repeat.held.as_ref().is_some_and(|h| h.seat == *seat) => {
+            WaylandEvent::KeyboardLeave { seat, .. }
+                if self.repeat.held.as_ref().is_some_and(|h| h.seat == *seat) =>
+            {
                 self.stop_repeat();
             }
             _ => {}
@@ -435,12 +458,18 @@ impl<D: 'static> State<D> {
     fn start_repeat(&mut self, seat: SeatId, surface: SurfaceId, key: &KeyEvent, time: u32) {
         self.stop_repeat();
         let (rate, delay) = self.repeat.settings.get(&seat).copied().unwrap_or(DEFAULT_REPEAT);
-        let (Ok(rate @ 1..), Ok(delay)) = (u32::try_from(rate), u32::try_from(delay)) else { return };
+        let (Ok(rate @ 1..), Ok(delay)) = (u32::try_from(rate), u32::try_from(delay)) else {
+            return;
+        };
         let interval_ms = (1000 / rate).max(1);
         let timer = Timer::from_duration(Duration::from_millis(delay.into()));
         let interval = Duration::from_millis(interval_ms.into());
         let inserted = self.handle.insert_source(timer, move |_, _, state| {
-            if state.repeat_key() { TimeoutAction::ToDuration(interval) } else { TimeoutAction::Drop }
+            if state.repeat_key() {
+                TimeoutAction::ToDuration(interval)
+            } else {
+                TimeoutAction::Drop
+            }
         });
         match inserted {
             Ok(timer) => {
@@ -467,7 +496,12 @@ impl<D: 'static> State<D> {
             self.repeat.held = None;
             return false;
         }
-        let event = WaylandEvent::Key { seat: held.seat, surface: held.surface, key: held.key.clone(), time: held.time };
+        let event = WaylandEvent::Key {
+            seat: held.seat,
+            surface: held.surface,
+            key: held.key.clone(),
+            time: held.time,
+        };
         held.time = held.time.wrapping_add(held.interval_ms);
         batch(|| {
             if let WaylandEvent::Key { surface, key, .. } = &event
@@ -504,7 +538,9 @@ impl<D: 'static> State<D> {
     /// shell's state says so. Setting it to true again opens a new one.
     fn handle_toggled_close(&mut self, event: &WaylandEvent) -> Result<(), Error> {
         let WaylandEvent::SurfaceCloseRequested { id } = event else { return Ok(()) };
-        let Some(entry) = self.toggled.entries.iter_mut().find(|e| e.surface == Some(*id)) else { return Ok(()) };
+        let Some(entry) = self.toggled.entries.iter_mut().find(|e| e.surface == Some(*id)) else {
+            return Ok(());
+        };
         entry.surface = None;
         if entry.open.is_alive() {
             entry.open.set(false);
@@ -601,12 +637,20 @@ impl<D: 'static> State<D> {
             let result = (|| -> Result<(), BoxError> {
                 gpu.make_current(gpu_surface)?;
                 let (size, scale) = (frame.size, frame.scale);
-                let Slot { ui, damage, observer, opaque, .. } = slot;
+                let Slot { ui, damage, history, observer, opaque, .. } = slot;
                 // `on_draw` paints over the whole buffer, so with it the view
                 // must be drawn in full every time.
                 let custom = self.on_draw.is_some();
 
-                let mut changed = paint_view(ui.as_mut(), gpu, gpu_surface, size, scale, custom, damage)?;
+                let mut changed = paint_view(
+                    ui.as_mut(),
+                    gpu,
+                    gpu_surface,
+                    (size, scale),
+                    custom,
+                    damage,
+                    history,
+                )?;
 
                 if let Some(on_draw) = &mut self.on_draw {
                     // What `on_draw` reads is tracked: a change redraws. A
@@ -686,8 +730,11 @@ impl<D: 'static> State<D> {
 }
 
 /// Paints the mounted view, or clears a surface with nothing mounted, and
-/// reports what changed. `redraw_all`: draw the view even if it did not
-/// change (`on_draw` paints over it). Partial damage is copied to `damage`.
+/// reports what changed. `custom`: `on_draw` paints over the view, so it is
+/// drawn in full every frame. Partial damage is copied to `damage`.
+///
+/// Only what changed since the back buffer was last presented is repainted
+/// (`EGL_EXT_buffer_age`), using the damage of recent frames in `history`.
 ///
 /// The view keeps itself up to date through its own bindings: painting it
 /// is not tracked.
@@ -695,29 +742,42 @@ fn paint_view(
     ui: Option<&mut Ui>,
     gpu: &Gpu,
     surface: &GpuSurface,
-    size: Size,
-    scale: f64,
-    redraw_all: bool,
+    (size, scale): (Size, f64),
+    custom: bool,
     damage: &mut Vec<Rect>,
+    history: &mut DamageHistory,
 ) -> Result<Changed, GfxError> {
+    let everything = Rect::from_size(surface.size());
     let Some(ui) = ui else {
         // Nothing mounted: map the surface with a clear buffer.
         gpu.clear(surface, Rgba::TRANSPARENT)?;
+        history.record(Some(everything), everything, true, false);
         return Ok(Changed::Everything);
     };
-    // While animating, every frame is drawn, even one where nothing moved
-    // by a whole pixel: it is presented so the compositor keeps sending
-    // frame callbacks.
-    let redraw_all = redraw_all || ui.is_animating();
+    let animating = ui.is_animating();
     ui.paint(size, scale, |quads, view_damage, atlas| {
-        if redraw_all || view_damage != Damage::None {
-            gpu.clear(surface, Rgba::TRANSPARENT)?;
-            gpu.draw_quads(surface, quads, atlas)?;
-        } else if atlas.is_some() {
+        let changed = changed_rect(view_damage, everything);
+        let region =
+            history.region(changed, everything, custom, animating, || gpu.buffer_age(surface))?;
+        match region {
+            Some(region) => {
+                let partial = region != everything;
+                if partial {
+                    gpu.set_scissor(surface, Some(region))?;
+                }
+                gpu.clear(surface, Rgba::TRANSPARENT)?;
+                gpu.draw_quads(surface, quads, atlas)?;
+                if partial {
+                    gpu.set_scissor(surface, None)?;
+                }
+            }
             // Nothing to draw here, but the shared atlas texture still
             // needs the new glyphs.
-            gpu.draw_quads(surface, &[], atlas)?;
+            None if atlas.is_some() => gpu.draw_quads(surface, &[], atlas)?,
+            None => {}
         }
+        // Only frames that are presented swap buffers.
+        history.record(changed, everything, custom, animating);
         Ok(match view_damage {
             Damage::None => Changed::Nothing,
             Damage::Full => Changed::Everything,
@@ -802,7 +862,9 @@ impl<D: 'static> App<D> {
 
         event_loop
             .handle()
-            .insert_source(wayland.event_source(), |(), _, state: &mut State<D>| state.handle_wayland())
+            .insert_source(wayland.event_source(), |(), _, state: &mut State<D>| {
+                state.handle_wayland()
+            })
             .map_err(|e| e.error)?;
 
         let shell = Shell {
@@ -866,7 +928,11 @@ impl<D: 'static> App<D> {
             let view = Rc::clone(&view);
             shell.mount(id, move || view(info))
         });
-        self.state.per_output.push(PerOutput { config: Box::new(config), mount, surfaces: HashMap::new() });
+        self.state.per_output.push(PerOutput {
+            config: Box::new(config),
+            mount,
+            surfaces: HashMap::new(),
+        });
         self
     }
 
@@ -977,7 +1043,12 @@ impl<D: 'static> App<D> {
     ///     .run()?;
     /// # Ok::<(), shellous::Error>(())
     /// ```
-    pub fn action(mut self, name: &str, description: &str, f: impl FnMut(&[String]) + 'static) -> Self {
+    pub fn action(
+        mut self,
+        name: &str,
+        description: &str,
+        f: impl FnMut(&[String]) + 'static,
+    ) -> Self {
         self.state.actions.add(name, description, Box::new(f));
         self
     }
@@ -997,14 +1068,21 @@ impl<D: 'static> App<D> {
 
     /// Draws one surface. Called only when the surface is dirty. Errors are
     /// logged and the frame is presented as drawn.
-    pub fn on_draw(mut self, f: impl FnMut(&mut Frame<'_>, &mut D) -> Result<(), BoxError> + 'static) -> Self {
+    pub fn on_draw(
+        mut self,
+        f: impl FnMut(&mut Frame<'_>, &mut D) -> Result<(), BoxError> + 'static,
+    ) -> Self {
         self.state.on_draw = Some(Box::new(f));
         self
     }
 
     /// Adds a calloop source (timer, channel, fd, service socket). Signal
     /// writes in `callback` are batched.
-    pub fn insert_source<S, F>(&self, source: S, mut callback: F) -> Result<RegistrationToken, Error>
+    pub fn insert_source<S, F>(
+        &self,
+        source: S,
+        mut callback: F,
+    ) -> Result<RegistrationToken, Error>
     where
         S: EventSource + 'static,
         F: FnMut(S::Event, &mut S::Metadata, &mut Shell, &mut D) -> S::Ret + 'static,

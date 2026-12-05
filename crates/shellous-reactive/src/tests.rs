@@ -147,7 +147,11 @@ fn dynamic_dependencies_are_retracked() {
         let runs = runs.clone();
         move || {
             runs.set(runs.get() + 1);
-            if use_a.get() { a.get() } else { b.get() };
+            if use_a.get() {
+                a.get()
+            } else {
+                b.get()
+            };
         }
     });
     b.set("b2");

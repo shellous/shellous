@@ -38,7 +38,8 @@ pub fn detected() -> bool {
 /// stream. Insert the returned source into the event loop to keep the state
 /// live.
 pub fn connect() -> Result<(Compositor, HyprlandSource), CompositorError> {
-    let signature = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").ok_or(CompositorError::NotRunning)?;
+    let signature =
+        std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").ok_or(CompositorError::NotRunning)?;
     // 0.40+ keeps sockets under the runtime dir; older ones under /tmp.
     let dir = std::env::var_os("XDG_RUNTIME_DIR")
         .map(|d| PathBuf::from(d).join("hypr").join(&signature))
@@ -49,7 +50,6 @@ pub fn connect() -> Result<(Compositor, HyprlandSource), CompositorError> {
 
 /// Connects to the Hyprland whose sockets are in `dir`.
 pub(crate) fn connect_at(dir: PathBuf) -> Result<(Compositor, HyprlandSource), CompositorError> {
-
     let ipc = Rc::new(Ipc::new(dir));
     let events = UnixStream::connect(ipc.dir.join(".socket2.sock"))?;
     events.set_nonblocking(true)?;
@@ -115,9 +115,13 @@ impl HyprlandSource {
                 tracing::trace!(%line, "hyprland event");
                 match event::parse(&line) {
                     Event::Workspace(id) => store.set_active_workspace(id),
-                    Event::FocusedMonitor { name, workspace } => store.set_focused_monitor(name, workspace),
+                    Event::FocusedMonitor { name, workspace } => {
+                        store.set_focused_monitor(name, workspace)
+                    }
                     Event::ActiveWindow { class: "", title: "" } => store.set_active_window(None),
-                    Event::ActiveWindow { class, title } => store.set_active_window_info(class, title),
+                    Event::ActiveWindow { class, title } => {
+                        store.set_active_window_info(class, title)
+                    }
                     Event::ActiveWindowAddress(address) => store.set_active_window_address(address),
                     Event::WindowTitle { address, title } => store.set_window_title(address, title),
                     Event::Workspaces => refetch.workspaces = true,
@@ -148,7 +152,12 @@ impl EventSource for HyprlandSource {
     type Ret = ();
     type Error = io::Error;
 
-    fn process_events<F>(&mut self, readiness: Readiness, token: Token, mut callback: F) -> io::Result<PostAction>
+    fn process_events<F>(
+        &mut self,
+        readiness: Readiness,
+        token: Token,
+        mut callback: F,
+    ) -> io::Result<PostAction>
     where
         F: FnMut((), &mut ()),
     {

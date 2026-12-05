@@ -85,12 +85,15 @@ fn resource_follows_its_source_and_drops_stale_results() {
     let mut event_loop = event_loop();
     let source = signal(1u64);
     // The first value is slow: its result would arrive after the second's.
-    let out = resource(move || source.get(), |v| {
-        if v == 1 {
-            std::thread::sleep(Duration::from_millis(80));
-        }
-        v * 10
-    });
+    let out = resource(
+        move || source.get(),
+        |v| {
+            if v == 1 {
+                std::thread::sleep(Duration::from_millis(80));
+            }
+            v * 10
+        },
+    );
     let seen = Rc::new(RefCell::new(Vec::new()));
     let s = Rc::clone(&seen);
     effect(move || s.borrow_mut().push(out.get()));
@@ -166,6 +169,9 @@ fn a_burst_of_jobs_runs_in_parallel_even_with_a_worker_idle() {
         result_b.send(a_rx.recv_timeout(Duration::from_secs(2)).is_ok()).unwrap();
     }));
     for _ in 0..2 {
-        assert!(result.recv_timeout(Duration::from_secs(5)).unwrap(), "the two jobs ran one after the other");
+        assert!(
+            result.recv_timeout(Duration::from_secs(5)).unwrap(),
+            "the two jobs ran one after the other"
+        );
     }
 }

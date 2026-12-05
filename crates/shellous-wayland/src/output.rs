@@ -89,18 +89,12 @@ impl OutputManager {
         self.outputs.iter().filter_map(|(id, o)| Some((*id, o.info()?)))
     }
 
-    fn handle_event(
-        &mut self,
-        id: OutputId,
-        event: wl_output::Event,
-    ) -> Option<OutputUpdate> {
+    fn handle_event(&mut self, id: OutputId, event: wl_output::Event) -> Option<OutputUpdate> {
         self.outputs.get_mut(&id)?.handle_event(event)
     }
 
     pub(crate) fn resolve(&self, id: Option<OutputId>) -> Result<Option<&WlOutput>, WaylandError> {
-        id.map(|id| self.proxy(id)
-            .ok_or(WaylandError::UnknownOutput(id)))
-            .transpose()
+        id.map(|id| self.proxy(id).ok_or(WaylandError::UnknownOutput(id))).transpose()
     }
 }
 
@@ -142,32 +136,17 @@ impl Output {
 
     fn handle_event(&mut self, event: wl_output::Event) -> Option<OutputUpdate> {
         match event {
-            wl_output::Event::Geometry {
-                x,
-                y,
-                physical_width,
-                physical_height,
-                ..
-            } => {
+            wl_output::Event::Geometry { x, y, physical_width, physical_height, .. } => {
                 self.pending.position = Some((x, y));
-                self.pending.physical_size =
-                    Some((physical_width, physical_height));
+                self.pending.physical_size = Some((physical_width, physical_height));
             }
 
-            wl_output::Event::Mode {
-                flags,
-                width,
-                height,
-                refresh,
-            } => {
+            wl_output::Event::Mode { flags, width, height, refresh } => {
                 if let WEnum::Value(flags) = flags
-                    && flags.contains(wl_output::Mode::Current) {
-                        self.pending.mode = Some(OutputMode {
-                            width,
-                            height,
-                            refresh,
-                        });
-                    }
+                    && flags.contains(wl_output::Mode::Current)
+                {
+                    self.pending.mode = Some(OutputMode { width, height, refresh });
+                }
             }
 
             wl_output::Event::Scale { factor } => {
@@ -182,14 +161,13 @@ impl Output {
                 self.pending.description = Some(description);
             }
 
-            wl_output::Event::Done
-                if !self.initialized || self.current != self.pending => {
-                    let first = !self.initialized;
-                    self.current = self.pending.clone();
-                    self.initialized = true;
+            wl_output::Event::Done if !self.initialized || self.current != self.pending => {
+                let first = !self.initialized;
+                self.current = self.pending.clone();
+                self.initialized = true;
 
-                    return Some(OutputUpdate { info: self.current.clone(), first });
-                }
+                return Some(OutputUpdate { info: self.current.clone(), first });
+            }
 
             _ => {}
         }

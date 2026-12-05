@@ -25,8 +25,8 @@ use std::time::{Duration, Instant};
 use rustc_hash::FxHasher;
 use shellous_gfx::Quad;
 use shellous_image::{Fit, Image};
-use shellous_text::{Font, TextLayout, default_font, with_atlas};
 use shellous_reactive::Signal;
+use shellous_text::{Font, TextLayout, default_font, with_atlas};
 use shellous_types::{Corner, KeyEvent, Rect, Rgba, Size};
 use slotmap::{SlotMap, new_key_type};
 
@@ -161,7 +161,14 @@ const NEAR_LEAVE: f32 = 2.0;
 
 /// Works out `node`'s [`Visible`] after it was painted with `ctx`, and
 /// queues `id` if it changed.
-fn note_visibility(node: &mut Node, id: NodeId, ctx: PaintCtx, scale: f32, viewport_px: Size, changes: &mut Vec<NodeId>) {
+fn note_visibility(
+    node: &mut Node,
+    id: NodeId,
+    ctx: PaintCtx,
+    scale: f32,
+    viewport_px: Size,
+    changes: &mut Vec<NodeId>,
+) {
     let v = node.visual;
     let (x0, y0, x1, y1) = (v.x * scale, v.y * scale, (v.x + v.w) * scale, (v.y + v.h) * scale);
     let area = ctx.clip.unwrap_or([0.0, 0.0, viewport_px.width as f32, viewport_px.height as f32]);
@@ -244,7 +251,8 @@ struct PaintCtx {
     clip: Option<[f32; 4]>,
 }
 
-const ROOT_CTX: PaintCtx = PaintCtx { origin: (0.0, 0.0), offset: (0.0, 0.0), opacity: 1.0, clip: None };
+const ROOT_CTX: PaintCtx =
+    PaintCtx { origin: (0.0, 0.0), offset: (0.0, 0.0), opacity: 1.0, clip: None };
 
 pub(crate) struct Node {
     parent: Option<NodeId>,
@@ -568,7 +576,14 @@ impl Tree {
             };
             self.running.retain(|r| !(r.node == id && r.key == pose.key));
             (pose.apply)(self, id, from);
-            self.running.push(Running::new(id, pose.key, pose.apply, pose.epsilon, (from, to), transition));
+            self.running.push(Running::new(
+                id,
+                pose.key,
+                pose.apply,
+                pose.epsilon,
+                (from, to),
+                transition,
+            ));
             started = true;
         }
         started
@@ -667,7 +682,11 @@ impl Tree {
     }
 
     /// Edits a node's layout props. Returns true if they changed.
-    pub(crate) fn update_layout(&mut self, id: NodeId, edit: impl FnOnce(&mut LayoutStyle)) -> bool {
+    pub(crate) fn update_layout(
+        &mut self,
+        id: NodeId,
+        edit: impl FnOnce(&mut LayoutStyle),
+    ) -> bool {
         let was_clean = self.is_clean();
         let Some(node) = self.nodes.get_mut(id) else { return false };
         let mut style = node.style;
@@ -962,8 +981,20 @@ impl Tree {
             // everything on the way.
             let jump = !scroller.ready;
             let axes = [
-                (true, scroller.scroll.x, Span { start: x, len: w, before: pad.left, after: pad.right }, frame.w, max.0),
-                (false, scroller.scroll.y, Span { start: y, len: h, before: pad.top, after: pad.bottom }, frame.h, max.1),
+                (
+                    true,
+                    scroller.scroll.x,
+                    Span { start: x, len: w, before: pad.left, after: pad.right },
+                    frame.w,
+                    max.0,
+                ),
+                (
+                    false,
+                    scroller.scroll.y,
+                    Span { start: y, len: h, before: pad.top, after: pad.bottom },
+                    frame.h,
+                    max.1,
+                ),
             ];
             for (horizontal, axis, span, view, max) in axes {
                 let Some(offset) = axis.filter(|s| s.is_alive()) else { continue };
@@ -990,9 +1021,16 @@ impl Tree {
     /// node already on screen, it animates (or retargets the running
     /// animation); otherwise it applies at once. Returns true if anything
     /// changed.
-    pub(crate) fn animate_to<S: Slot>(&mut self, id: NodeId, target: S::T, transition: Option<Transition>) -> bool {
+    pub(crate) fn animate_to<S: Slot>(
+        &mut self,
+        id: NodeId,
+        target: S::T,
+        transition: Option<Transition>,
+    ) -> bool {
         let Some(node) = self.nodes.get(id) else { return false };
-        let ends = transition.filter(|_| node.ready).and_then(|t| Some((t, animation_ends::<S>(node, target)?)));
+        let ends = transition
+            .filter(|_| node.ready)
+            .and_then(|t| Some((t, animation_ends::<S>(node, target)?)));
         let running = self.running.iter().position(|r| r.node == id && r.key == S::KEY);
 
         match (ends, running) {
@@ -1009,7 +1047,14 @@ impl Tree {
                 }
                 let was_clean = self.is_clean();
                 let starting = self.running.is_empty();
-                self.running.push(Running::new(id, S::KEY, apply::<S>, S::EPSILON, (from, to), transition));
+                self.running.push(Running::new(
+                    id,
+                    S::KEY,
+                    apply::<S>,
+                    S::EPSILON,
+                    (from, to),
+                    transition,
+                ));
                 // Frames are driven by `is_animating`; the first one needs a wake-up.
                 if starting {
                     self.wake(was_clean);
@@ -1123,7 +1168,10 @@ impl Tree {
             self.rebuild = true;
             self.layout_moved = true;
             self.stats.layouts += 1;
-            self.arrange(root, Bounds::new(0.0, 0.0, viewport.width as f32, viewport.height as f32));
+            self.arrange(
+                root,
+                Bounds::new(0.0, 0.0, viewport.width as f32, viewport.height as f32),
+            );
         }
         if !self.reveal_pending.is_empty() {
             self.reveal_nodes();
@@ -1174,7 +1222,11 @@ impl Tree {
         self.stats.quads = self.quads.len();
         self.preparing = false;
 
-        if resized || atlas_reset { DamageKind::Full } else { finish_damage(&mut self.damage, viewport_px) }
+        if resized || atlas_reset {
+            DamageKind::Full
+        } else {
+            finish_damage(&mut self.damage, viewport_px)
+        }
     }
 
     /// Rebuilds the whole display list. Returns true if the glyph atlas had
@@ -1284,7 +1336,9 @@ impl Tree {
         let is_text = matches!(node.content, Content::Text(_));
         let image_size = match &node.content {
             // An image's natural size: one logical pixel per image pixel.
-            Content::Image(c) => Some(c.image.as_ref().map_or((0.0, 0.0), |i| (i.width() as f32, i.height() as f32))),
+            Content::Image(c) => {
+                Some(c.image.as_ref().map_or((0.0, 0.0), |i| (i.width() as f32, i.height() as f32)))
+            }
             _ => None,
         };
         let leaf = if is_text { Some(self.text_size(id)) } else { image_size };
@@ -1300,7 +1354,10 @@ impl Tree {
             // On an axis it scrolls, the content does not count: the box is
             // as big as it is given (fill, pct, px), never as the list.
             let p = style.padding;
-            (if scroll.x.is_some() { p.left + p.right } else { w }, if scroll.y.is_some() { p.top + p.bottom } else { h })
+            (
+                if scroll.x.is_some() { p.left + p.right } else { w },
+                if scroll.y.is_some() { p.top + p.bottom } else { h },
+            )
         };
         let size = self.animated_size(id, size);
         if let Some(node) = self.nodes.get_mut(id) {
@@ -1355,7 +1412,9 @@ impl Tree {
     /// caches.
     pub(crate) fn set_shown(&mut self, id: NodeId, axis: usize, size: f32) -> bool {
         let was_clean = self.is_clean();
-        let Some(glide) = self.nodes.get_mut(id).and_then(|n| n.fit_glide[axis].as_mut()) else { return false };
+        let Some(glide) = self.nodes.get_mut(id).and_then(|n| n.fit_glide[axis].as_mut()) else {
+            return false;
+        };
         if glide.shown == Some(size) {
             return false;
         }
@@ -1397,11 +1456,15 @@ impl Tree {
     /// Lays out a text node if needed and returns its logical size.
     fn text_size(&mut self, id: NodeId) -> (f32, f32) {
         let scale = self.scale as f32;
-        let Some(Content::Text(text)) = self.nodes.get_mut(id).map(|n| &mut n.content) else { return (0.0, 0.0) };
+        let Some(Content::Text(text)) = self.nodes.get_mut(id).map(|n| &mut n.content) else {
+            return (0.0, 0.0);
+        };
         if text.layout.is_none() {
             let Some(font) = text.font.clone().or_else(default_font) else {
                 if !WARNED_NO_FONT.swap(true, Ordering::Relaxed) {
-                    tracing::warn!("text has no font: set one with .font() or shellous_text::set_default_font");
+                    tracing::warn!(
+                        "text has no font: set one with .font() or shellous_text::set_default_font"
+                    );
                 }
                 return (0.0, 0.0);
             };
@@ -1446,7 +1509,10 @@ impl Tree {
             right = right.max(b.x + b.w);
             bottom = bottom.max(b.y + b.h);
         }
-        let max = ((right + style.padding.right - frame.w).max(0.0), (bottom + style.padding.bottom - frame.h).max(0.0));
+        let max = (
+            (right + style.padding.right - frame.w).max(0.0),
+            (bottom + style.padding.bottom - frame.h).max(0.0),
+        );
         if let Some(node) = self.nodes.get_mut(id) {
             node.scroll_max = max;
         }
@@ -1499,7 +1565,8 @@ impl Tree {
         };
         let mut i = 0;
         while i < out.len() {
-            let inside = (0..out.len()).any(|j| j != i && contains(&out[j], &out[i]) && (out[j] != out[i] || j < i));
+            let inside = (0..out.len())
+                .any(|j| j != i && contains(&out[j], &out[i]) && (out[j] != out[i] || j < i));
             if inside {
                 out.swap_remove(i);
             } else {
@@ -1625,7 +1692,8 @@ fn takes_input(node: &Node) -> bool {
             Content::Box | Content::Fragment => false,
         };
     let h = &node.handlers;
-    let handles = h.on_click.is_some() || h.on_hover.is_some() || h.on_scroll.is_some() || node.scroll.any();
+    let handles =
+        h.on_click.is_some() || h.on_hover.is_some() || h.on_scroll.is_some() || node.scroll.any();
     (paints || handles) && !matches!(node.content, Content::Fragment)
 }
 
@@ -1652,7 +1720,10 @@ fn child_ctx(node: &Node, ctx: PaintCtx, scale: f32) -> PaintCtx {
     };
     PaintCtx {
         origin: (ctx.origin.0 + node.frame.x, ctx.origin.1 + node.frame.y),
-        offset: (ctx.offset.0 + node.paint.translate.0 - sx, ctx.offset.1 + node.paint.translate.1 - sy),
+        offset: (
+            ctx.offset.0 + node.paint.translate.0 - sx,
+            ctx.offset.1 + node.paint.translate.1 - sy,
+        ),
         opacity: ctx.opacity * node.paint.opacity,
         clip,
     }
@@ -1713,7 +1784,13 @@ impl Painter<'_> {
 
 /// Appends `node`'s own quads (background, glyphs) to `out` and returns
 /// where it is drawn, absolute logical pixels.
-fn emit(node: &Node, ctx: PaintCtx, scale: f32, out: &mut Vec<Quad>, atlas_full: &mut bool) -> Bounds {
+fn emit(
+    node: &Node,
+    ctx: PaintCtx,
+    scale: f32,
+    out: &mut Vec<Quad>,
+    atlas_full: &mut bool,
+) -> Bounds {
     let offset = (ctx.offset.0 + node.paint.translate.0, ctx.offset.1 + node.paint.translate.1);
     let opacity = ctx.opacity * node.paint.opacity;
     let f = node.frame;
@@ -1776,7 +1853,14 @@ fn emit(node: &Node, ctx: PaintCtx, scale: f32, out: &mut Vec<Quad>, atlas_full:
 
 /// The quad showing `image` in box `b` (logical pixels) with `fit`, with
 /// the box's corner radii.
-fn image_quad(image: &Image, fit: Fit, paint: &Paint, b: Bounds, opacity: f32, scale: f32) -> Option<Quad> {
+fn image_quad(
+    image: &Image,
+    fit: Fit,
+    paint: &Paint,
+    b: Bounds,
+    opacity: f32,
+    scale: f32,
+) -> Option<Quad> {
     let [x0, y0, x1, y1] = snap(b, scale)?;
     if opacity <= 0.0 {
         return None;
@@ -1804,7 +1888,10 @@ fn image_quad(image: &Image, fit: Fit, paint: &Paint, b: Bounds, opacity: f32, s
             ([x, y, w, h], [0.0, 0.0, 1.0, 1.0])
         }
     };
-    Some(Quad::image(rect, uv, image.id(), opacity).radii(paint.radius.map(|r| r * scale).to_array()))
+    Some(
+        Quad::image(rect, uv, image.id(), opacity)
+            .radii(paint.radius.map(|r| r * scale).to_array()),
+    )
 }
 
 /// Glyph quads for a text node: left-aligned, vertically centered in its
@@ -1842,12 +1929,17 @@ fn summarize(quads: &[Quad]) -> Option<Drawn> {
     let visible = |q: &Quad| {
         let [x, y, w, h] = q.rect;
         let c = q.clip;
-        if c[2] > c[0] { [x.max(c[0]), y.max(c[1]), (x + w).min(c[2]), (y + h).min(c[3])] } else { [x, y, x + w, y + h] }
+        if c[2] > c[0] {
+            [x.max(c[0]), y.max(c[1]), (x + w).min(c[2]), (y + h).min(c[3])]
+        } else {
+            [x, y, x + w, y + h]
+        }
     };
     let [mut x0, mut y0, mut x1, mut y1] = visible(quads.first()?);
     let mut hasher = FxHasher::default();
     for q in quads {
-        for v in q.rect.iter().chain(&q.color).chain(&q.border_color).chain(&q.data).chain(&q.clip) {
+        for v in q.rect.iter().chain(&q.color).chain(&q.border_color).chain(&q.data).chain(&q.clip)
+        {
             v.to_bits().hash(&mut hasher);
         }
         (q.border_width.to_bits(), q.kind).hash(&mut hasher);
@@ -2004,14 +2096,16 @@ pub(crate) mod slot {
     /// A paint prop: changing it repaints, never relayouts.
     macro_rules! paint_slot {
         ($name:ident, $key:expr, $eps:expr, $ty:ty, |$node:ident| $get:expr, |$p:ident, $v:ident| $set:expr) => {
-            slot!($name, $key, $eps, $ty, |$node| $get, |tree, id, $v| tree.update_paint(id, |$p| $set));
+            slot!($name, $key, $eps, $ty, |$node| $get, |tree, id, $v| tree
+                .update_paint(id, |$p| $set));
         };
     }
 
     /// A layout prop: changing it re-measures the node and its ancestors.
     macro_rules! layout_slot {
         ($name:ident, $key:expr, $ty:ty, |$node:ident| $get:expr, |$s:ident, $v:ident| $set:expr) => {
-            slot!($name, $key, PX, $ty, |$node| $get, |tree, id, $v| tree.update_layout(id, |$s| $set));
+            slot!($name, $key, PX, $ty, |$node| $get, |tree, id, $v| tree
+                .update_layout(id, |$s| $set));
         };
     }
 
@@ -2024,19 +2118,26 @@ pub(crate) mod slot {
     }
 
     // Paint.
-    paint_slot!(Opacity, 0, UNIT, f32, |n| Some(n.paint.opacity), |p, v| p.opacity = v.clamp(0.0, 1.0));
+    paint_slot!(Opacity, 0, UNIT, f32, |n| Some(n.paint.opacity), |p, v| p.opacity =
+        v.clamp(0.0, 1.0));
     paint_slot!(TranslateX, 1, PX, f32, |n| Some(n.paint.translate.0), |p, v| p.translate.0 = v);
     paint_slot!(TranslateY, 2, PX, f32, |n| Some(n.paint.translate.1), |p, v| p.translate.1 = v);
-    paint_slot!(Radius, 3, PX, Corners, |n| Some(n.paint.radius), |p, v| p.radius = v.map(|r| r.max(0.0)));
-    paint_slot!(BorderWidth, 4, PX, f32, |n| Some(n.paint.border_width), |p, v| p.border_width = v.max(0.0));
+    paint_slot!(Radius, 3, PX, Corners, |n| Some(n.paint.radius), |p, v| p.radius =
+        v.map(|r| r.max(0.0)));
+    paint_slot!(BorderWidth, 4, PX, f32, |n| Some(n.paint.border_width), |p, v| p.border_width =
+        v.max(0.0));
     paint_slot!(Background, 5, UNIT, Rgba, |n| n.paint.background, |p, v| p.background = Some(v));
-    paint_slot!(BorderColor, 6, UNIT, Rgba, |n| Some(n.paint.border_color), |p, v| p.border_color = v);
+    paint_slot!(BorderColor, 6, UNIT, Rgba, |n| Some(n.paint.border_color), |p, v| p
+        .border_color =
+        v);
     paint_slot!(ScrollX, 7, PX, f32, |n| Some(n.paint.scroll.0), |p, v| p.scroll.0 = v);
     paint_slot!(ScrollY, 8, PX, f32, |n| Some(n.paint.scroll.1), |p, v| p.scroll.1 = v);
 
     // Text. A color change repaints; a size change relayouts.
-    slot!(TextColor, 9, UNIT, Rgba, |n| text(n, |t| t.color), |tree, id, v| tree.set_text_color(id, v));
-    slot!(FontSize, 10, PX, f32, |n| text(n, |t| t.size), |tree, id, v| tree.set_font_size(id, v.max(1.0)));
+    slot!(TextColor, 9, UNIT, Rgba, |n| text(n, |t| t.color), |tree, id, v| tree
+        .set_text_color(id, v));
+    slot!(FontSize, 10, PX, f32, |n| text(n, |t| t.size), |tree, id, v| tree
+        .set_font_size(id, v.max(1.0)));
 
     // Layout.
     layout_slot!(Width, 11, Length, |n| Some(n.style.width), |s, v| s.width = v);
@@ -2044,6 +2145,8 @@ pub(crate) mod slot {
     layout_slot!(Gap, 13, f32, |n| Some(n.style.gap), |s, v| s.gap = v.max(0.0));
     layout_slot!(Grow, 14, f32, |n| Some(n.style.grow), |s, v| s.grow = v.max(0.0));
     // The size laid out with on a `Fit` axis, while it glides to new content.
-    slot!(ShownWidth, 15, PX, f32, |n| n.fit_glide[0].and_then(|g| g.shown), |tree, id, v| tree.set_shown(id, 0, v));
-    slot!(ShownHeight, 16, PX, f32, |n| n.fit_glide[1].and_then(|g| g.shown), |tree, id, v| tree.set_shown(id, 1, v));
+    slot!(ShownWidth, 15, PX, f32, |n| n.fit_glide[0].and_then(|g| g.shown), |tree, id, v| tree
+        .set_shown(id, 0, v));
+    slot!(ShownHeight, 16, PX, f32, |n| n.fit_glide[1].and_then(|g| g.shown), |tree, id, v| tree
+        .set_shown(id, 1, v));
 }

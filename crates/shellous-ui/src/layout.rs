@@ -5,7 +5,7 @@
 //! The tree calls these with cached child measurements, so only changed
 //! nodes are recomputed.
 
-use crate::style::{Align, AlignSelf, Direction, Justify, Length, LayoutStyle};
+use crate::style::{Align, AlignSelf, Direction, Justify, LayoutStyle, Length};
 
 /// Logical-pixel rectangle.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -28,7 +28,8 @@ impl Bounds {
     /// The part of `self` inside `other`; empty (zero size) if none.
     pub(crate) fn intersect(&self, other: Bounds) -> Bounds {
         let (x0, y0) = (self.x.max(other.x), self.y.max(other.y));
-        let (x1, y1) = ((self.x + self.w).min(other.x + other.w), (self.y + self.h).min(other.y + other.h));
+        let (x1, y1) =
+            ((self.x + self.w).min(other.x + other.w), (self.y + self.h).min(other.y + other.h));
         Bounds::new(x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0))
     }
 }
@@ -63,13 +64,14 @@ impl Child {
 pub(crate) fn content_size(style: &LayoutStyle, children: &[Child]) -> (f32, f32) {
     let p = style.padding;
     let gaps = style.gap * children.len().saturating_sub(1) as f32;
-    let (w, h) = children.iter().map(Child::natural).fold((0.0f32, 0.0f32), |(w, h), (cw, ch)| {
-        match style.direction {
+    let (w, h) =
+        children.iter().map(Child::natural).fold((0.0f32, 0.0f32), |(w, h), (cw, ch)| match style
+            .direction
+        {
             Direction::Row => (w + cw, h.max(ch)),
             Direction::Column => (w.max(cw), h + ch),
             Direction::ZStack => (w.max(cw), h.max(ch)),
-        }
-    });
+        });
     let (w, h) = match style.direction {
         Direction::Row => (w + gaps, h),
         Direction::Column => (w, h + gaps),
@@ -81,7 +83,12 @@ pub(crate) fn content_size(style: &LayoutStyle, children: &[Child]) -> (f32, f32
 /// Frames for `children` inside a container occupying `frame`, appended to
 /// `out` in child order. Appending into a reused buffer keeps layout
 /// allocation-free.
-pub(crate) fn place_children_into(style: &LayoutStyle, frame: Bounds, children: &[Child], out: &mut Vec<Bounds>) {
+pub(crate) fn place_children_into(
+    style: &LayoutStyle,
+    frame: Bounds,
+    children: &[Child],
+    out: &mut Vec<Bounds>,
+) {
     let p = style.padding;
     let content = Bounds::new(
         frame.x + p.left,
@@ -90,7 +97,9 @@ pub(crate) fn place_children_into(style: &LayoutStyle, frame: Bounds, children: 
         (frame.h - p.top - p.bottom).max(0.0),
     );
     match style.direction {
-        Direction::ZStack => out.extend(children.iter().map(|c| place_overlapping(style.align, content, c))),
+        Direction::ZStack => {
+            out.extend(children.iter().map(|c| place_overlapping(style.align, content, c)))
+        }
         Direction::Row => place_line(style, content, children, true, out),
         Direction::Column => place_line(style, content, children, false, out),
     }
@@ -120,21 +129,35 @@ fn place_overlapping(align: Align, content: Bounds, c: &Child) -> Bounds {
     let AlignSelf { x: ax, y: ay } = c.align_self.unwrap_or(AlignSelf { x: align, y: align });
     let w = cross_size(c.width, content.w, c.measured.0, ax);
     let h = cross_size(c.height, content.h, c.measured.1, ay);
-    Bounds::new(content.x + align_offset(ax, content.w - w), content.y + align_offset(ay, content.h - h), w, h)
+    Bounds::new(
+        content.x + align_offset(ax, content.w - w),
+        content.y + align_offset(ay, content.h - h),
+        w,
+        h,
+    )
 }
 
-fn place_line(style: &LayoutStyle, content: Bounds, children: &[Child], horizontal: bool, out: &mut Vec<Bounds>) {
+fn place_line(
+    style: &LayoutStyle,
+    content: Bounds,
+    children: &[Child],
+    horizontal: bool,
+    out: &mut Vec<Bounds>,
+) {
     let n = children.len();
     if n == 0 {
         return;
     }
-    let (main_avail, cross_avail) = if horizontal { (content.w, content.h) } else { (content.h, content.w) };
+    let (main_avail, cross_avail) =
+        if horizontal { (content.w, content.h) } else { (content.h, content.w) };
     let main_len = |c: &Child| {
-        let (len, measured) = if horizontal { (c.width, c.measured.0) } else { (c.height, c.measured.1) };
+        let (len, measured) =
+            if horizontal { (c.width, c.measured.0) } else { (c.height, c.measured.1) };
         let len = if len == Length::Fit && c.grow > 0.0 { Length::Fill(c.grow) } else { len };
         (len, measured)
     };
-    let cross_len = |c: &Child| if horizontal { (c.height, c.measured.1) } else { (c.width, c.measured.0) };
+    let cross_len =
+        |c: &Child| if horizontal { (c.height, c.measured.1) } else { (c.width, c.measured.0) };
 
     // Main axis: fixed sizes first, then fills share what is left.
     let mut fixed = 0.0;
@@ -173,25 +196,23 @@ fn place_line(style: &LayoutStyle, content: Bounds, children: &[Child], horizont
         Justify::SpaceEvenly => (spare / (n + 1) as f32, spare / (n + 1) as f32),
     };
 
-    let (main_origin, cross_origin) = if horizontal { (content.x, content.y) } else { (content.y, content.x) };
+    let (main_origin, cross_origin) =
+        if horizontal { (content.x, content.y) } else { (content.y, content.x) };
     let mut cursor = main_origin + start;
-    out.extend(children
-        .iter()
-        .map(|c| {
-            let main = main_size(c);
-            let (cl, cm) = cross_len(c);
-            let align = c.align_self.map_or(style.align, |a| if horizontal { a.y } else { a.x });
-            let cross = cross_size(cl, cross_avail, cm, align);
-            let cross_pos = cross_origin + align_offset(align, cross_avail - cross);
-            let bounds = if horizontal {
-                Bounds::new(cursor, cross_pos, main, cross)
-            } else {
-                Bounds::new(cross_pos, cursor, cross, main)
-            };
-            cursor += main + style.gap + between;
-            bounds
-        })
-    );
+    out.extend(children.iter().map(|c| {
+        let main = main_size(c);
+        let (cl, cm) = cross_len(c);
+        let align = c.align_self.map_or(style.align, |a| if horizontal { a.y } else { a.x });
+        let cross = cross_size(cl, cross_avail, cm, align);
+        let cross_pos = cross_origin + align_offset(align, cross_avail - cross);
+        let bounds = if horizontal {
+            Bounds::new(cursor, cross_pos, main, cross)
+        } else {
+            Bounds::new(cross_pos, cursor, cross, main)
+        };
+        cursor += main + style.gap + between;
+        bounds
+    }));
 }
 
 #[cfg(test)]
@@ -206,7 +227,13 @@ mod tests {
     }
 
     fn fit(w: f32, h: f32) -> Child {
-        Child { width: Length::Fit, height: Length::Fit, grow: 0.0, align_self: None, measured: (w, h) }
+        Child {
+            width: Length::Fit,
+            height: Length::Fit,
+            grow: 0.0,
+            align_self: None,
+            measured: (w, h),
+        }
     }
 
     fn sized(width: Length, height: Length) -> Child {
@@ -237,7 +264,11 @@ mod tests {
         let out = place_children(
             &s,
             FRAME,
-            &[sized(Length::Px(10.0), Length::Px(5.0)), sized(Length::Fill(1.0), Length::Fit), sized(Length::Fill(3.0), Length::Fit)],
+            &[
+                sized(Length::Px(10.0), Length::Px(5.0)),
+                sized(Length::Fill(1.0), Length::Fit),
+                sized(Length::Fill(3.0), Length::Fit),
+            ],
         );
         assert_eq!(out[1].w, 22.5);
         assert_eq!(out[2].w, 67.5);
@@ -247,7 +278,10 @@ mod tests {
 
     #[test]
     fn fraction_is_of_content_box() {
-        let s = LayoutStyle { padding: Insets { left: 10.0, right: 10.0, ..Insets::default() }, ..style(Direction::Row) };
+        let s = LayoutStyle {
+            padding: Insets { left: 10.0, right: 10.0, ..Insets::default() },
+            ..style(Direction::Row)
+        };
         let out = place_children(&s, FRAME, &[sized(Length::Fraction(0.5), Length::Px(4.0))]);
         assert_eq!(out[0].w, 40.0);
     }
@@ -301,7 +335,11 @@ mod tests {
         // A z-stack placing three children: top-left, top-centre, bottom-right.
         let s = LayoutStyle { align: Align::Start, ..style(Direction::ZStack) };
         let at = |x, y| Child { align_self: Some(AlignSelf { x, y }), ..fit(10.0, 4.0) };
-        let out = place_children(&s, FRAME, &[fit(10.0, 4.0), at(Align::Center, Align::Start), at(Align::End, Align::End)]);
+        let out = place_children(
+            &s,
+            FRAME,
+            &[fit(10.0, 4.0), at(Align::Center, Align::Start), at(Align::End, Align::End)],
+        );
         assert_eq!(out[0], Bounds::new(0.0, 0.0, 10.0, 4.0), "parent's align");
         assert_eq!(out[1], Bounds::new(45.0, 0.0, 10.0, 4.0));
         assert_eq!(out[2], Bounds::new(90.0, 16.0, 10.0, 4.0));
@@ -314,7 +352,11 @@ mod tests {
 
     #[test]
     fn content_size_sums_main_and_maxes_cross() {
-        let s = LayoutStyle { gap: 4.0, padding: Insets { left: 1.0, right: 1.0, top: 2.0, bottom: 2.0 }, ..style(Direction::Row) };
+        let s = LayoutStyle {
+            gap: 4.0,
+            padding: Insets { left: 1.0, right: 1.0, top: 2.0, bottom: 2.0 },
+            ..style(Direction::Row)
+        };
         let kids = [fit(10.0, 3.0), sized(Length::Px(5.0), Length::Px(8.0)), fit(0.0, 1.0)];
         assert_eq!(content_size(&s, &kids), (10.0 + 5.0 + 0.0 + 8.0 + 2.0, 8.0 + 4.0));
         let stack = LayoutStyle { ..style(Direction::ZStack) };
@@ -324,7 +366,11 @@ mod tests {
     #[test]
     fn overflow_does_not_go_negative() {
         let s = LayoutStyle { justify: Justify::Center, ..style(Direction::Row) };
-        let out = place_children(&s, FRAME, &[fit(80.0, 1.0), fit(80.0, 1.0), sized(Length::Fill(1.0), Length::Fit)]);
+        let out = place_children(
+            &s,
+            FRAME,
+            &[fit(80.0, 1.0), fit(80.0, 1.0), sized(Length::Fill(1.0), Length::Fit)],
+        );
         assert_eq!(out[0].x, 0.0);
         assert_eq!(out[2].w, 0.0);
     }

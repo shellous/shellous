@@ -4,12 +4,16 @@
 
 use std::ptr::NonNull;
 
-use raw_window_handle::{HandleError, HasWindowHandle, RawWindowHandle, WaylandWindowHandle, WindowHandle};
+use raw_window_handle::{
+    HandleError, HasWindowHandle, RawWindowHandle, WaylandWindowHandle, WindowHandle,
+};
 use shellous_types::Size;
 use slotmap::{SlotMap, new_key_type};
 use wayland_client::protocol::wl_surface::{self, WlSurface};
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, delegate_noop};
-use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::{self, WpFractionalScaleV1};
+use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::{
+    self, WpFractionalScaleV1,
+};
 use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 
 use crate::config::SurfaceConfig;
@@ -80,8 +84,12 @@ impl Surface {
     /// The viewport destination is set to the logical size, so the renderer
     /// can attach a buffer of `size * scale` for any (fractional) scale.
     pub(crate) fn apply_configure(&mut self, c: Configure) -> Size {
-        if let Some(w) = c.width  { self.size.width  = w; }
-        if let Some(h) = c.height { self.size.height = h; }
+        if let Some(w) = c.width {
+            self.size.width = w;
+        }
+        if let Some(h) = c.height {
+            self.size.height = h;
+        }
         self.extensions.set_destination(self.size);
         self.state = SurfaceState::Configured;
         self.size
@@ -147,8 +155,8 @@ impl Surface {
 /// So renderers (EGL, Vulkan) can draw on the surface.
 impl HasWindowHandle for Surface {
     fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
-        let ptr = NonNull::new(self.wl_surface().id().as_ptr().cast())
-            .ok_or(HandleError::Unavailable)?;
+        let ptr =
+            NonNull::new(self.wl_surface().id().as_ptr().cast()).ok_or(HandleError::Unavailable)?;
         let raw = RawWindowHandle::Wayland(WaylandWindowHandle::new(ptr));
         // SAFETY: the wl_surface is destroyed only by `Surface::destroy`,
         // which consumes the surface, so it outlives this borrow.
@@ -174,7 +182,7 @@ impl Configure {
 pub(crate) struct Ctx<'a> {
     pub(crate) globals: &'a Globals,
     pub(crate) outputs: &'a OutputManager,
-    pub(crate) qh:      &'a QueueHandle<WaylandState>,
+    pub(crate) qh: &'a QueueHandle<WaylandState>,
 }
 
 #[derive(Default)]
@@ -186,20 +194,25 @@ impl SurfaceManager {
     pub(crate) fn create(
         &mut self,
         ctx: &Ctx,
-        config: SurfaceConfig
+        config: SurfaceConfig,
     ) -> Result<SurfaceId, WaylandError> {
         // The id is the wl_surface's user data, so input events can map back to it.
-        let id = self.surfaces.insert_with_key(|id| {
-            Surface::new(ctx.globals.compositor.create_surface(ctx.qh, id))
-        });
+        let id = self
+            .surfaces
+            .insert_with_key(|id| Surface::new(ctx.globals.compositor.create_surface(ctx.qh, id)));
         let wl_surface = self.surfaces[id].wl_surface().clone();
 
         self.surfaces[id].set_extensions(Extensions::attach(ctx, &wl_surface, id));
 
         match self.assign_role(ctx, id, &wl_surface, config) {
-            Ok(role) => { self.surfaces[id].assign_role(role); Ok(id) }
+            Ok(role) => {
+                self.surfaces[id].assign_role(role);
+                Ok(id)
+            }
             Err(e) => {
-                if let Some(s) = self.surfaces.remove(id) { s.destroy(); }
+                if let Some(s) = self.surfaces.remove(id) {
+                    s.destroy();
+                }
                 Err(e)
             }
         }
@@ -210,10 +223,10 @@ impl SurfaceManager {
         ctx: &Ctx,
         id: SurfaceId,
         wl: &WlSurface,
-        config: SurfaceConfig
+        config: SurfaceConfig,
     ) -> Result<SurfaceRole, WaylandError> {
         match config {
-            SurfaceConfig::Layer(c)    => LayerRole::create(ctx, wl, id, c),
+            SurfaceConfig::Layer(c) => LayerRole::create(ctx, wl, id, c),
             SurfaceConfig::Toplevel(c) => XdgRole::toplevel(ctx, wl, id, c),
         }
     }
@@ -242,10 +255,16 @@ impl Extensions {
     pub(crate) fn attach(ctx: &Ctx, wl_surface: &WlSurface, id: SurfaceId) -> Self {
         Self {
             // Fractional scale is useless without a viewport to apply it.
-            fractional_scale: ctx.globals.fractional_scale.as_ref()
+            fractional_scale: ctx
+                .globals
+                .fractional_scale
+                .as_ref()
                 .filter(|_| ctx.globals.viewporter.is_some())
                 .map(|m| m.get_fractional_scale(wl_surface, ctx.qh, id)),
-            viewport: ctx.globals.viewporter.as_ref()
+            viewport: ctx
+                .globals
+                .viewporter
+                .as_ref()
                 .map(|v| v.get_viewport(wl_surface, ctx.qh, ())),
         }
     }
@@ -253,11 +272,9 @@ impl Extensions {
     /// Scales any attached buffer to `size` logical pixels. Skipped for empty
     /// sizes: a zero destination is a protocol error.
     pub(crate) fn set_destination(&self, size: Size) {
-        let (Some(viewport), Ok(w), Ok(h)) = (
-            &self.viewport,
-            i32::try_from(size.width),
-            i32::try_from(size.height),
-        ) else {
+        let (Some(viewport), Ok(w), Ok(h)) =
+            (&self.viewport, i32::try_from(size.width), i32::try_from(size.height))
+        else {
             return;
         };
         if w > 0 && h > 0 {
@@ -266,8 +283,12 @@ impl Extensions {
     }
 
     pub(crate) fn destroy(self) {
-        if let Some(f) = self.fractional_scale { f.destroy(); }
-        if let Some(v) = self.viewport { v.destroy(); }
+        if let Some(f) = self.fractional_scale {
+            f.destroy();
+        }
+        if let Some(v) = self.viewport {
+            v.destroy();
+        }
     }
 }
 

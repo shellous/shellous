@@ -17,7 +17,7 @@ pub enum SurfaceConfig {
 impl SurfaceConfig {
     pub(crate) fn role_name(&self) -> &'static str {
         match self {
-            Self::Layer(_)    => "layer",
+            Self::Layer(_) => "layer",
             Self::Toplevel(_) => "toplevel",
         }
     }
@@ -124,13 +124,34 @@ impl LayerConfig {
 }
 
 impl LayerConfigBuilder {
-    pub fn layer(mut self, layer: Layer)                 -> Self { self.0.layer = layer; self }
-    pub fn anchor(mut self, anchor: LayerAnchor)         -> Self { self.0.anchor = anchor; self }
-    pub fn size(mut self, size: Size)                    -> Self { self.0.size = size; self }
-    pub fn margin(mut self, margin: Margin)              -> Self { self.0.margin = margin; self }
-    pub fn exclusive_zone(mut self, exclusive_zone: i32) -> Self { self.0.exclusive_zone = exclusive_zone; self }
-    pub fn keyboard_interactivity(mut self, keyboard: KeyboardInteractivity) -> Self { self.0.keyboard_interactivity = keyboard; self }
-    pub fn output(mut self, output: Option<OutputId>)    -> Self { self.0.output = output; self }
+    pub fn layer(mut self, layer: Layer) -> Self {
+        self.0.layer = layer;
+        self
+    }
+    pub fn anchor(mut self, anchor: LayerAnchor) -> Self {
+        self.0.anchor = anchor;
+        self
+    }
+    pub fn size(mut self, size: Size) -> Self {
+        self.0.size = size;
+        self
+    }
+    pub fn margin(mut self, margin: Margin) -> Self {
+        self.0.margin = margin;
+        self
+    }
+    pub fn exclusive_zone(mut self, exclusive_zone: i32) -> Self {
+        self.0.exclusive_zone = exclusive_zone;
+        self
+    }
+    pub fn keyboard_interactivity(mut self, keyboard: KeyboardInteractivity) -> Self {
+        self.0.keyboard_interactivity = keyboard;
+        self
+    }
+    pub fn output(mut self, output: Option<OutputId>) -> Self {
+        self.0.output = output;
+        self
+    }
 
     pub fn build(self) -> Result<LayerConfig, WaylandError> {
         self.0.validate()?;
@@ -151,9 +172,9 @@ impl Layer {
     pub(crate) fn into_wayland(self) -> WlLayer {
         match self {
             Layer::Background => WlLayer::Background,
-            Layer::Bottom     => WlLayer::Bottom,
-            Layer::Top        => WlLayer::Top,
-            Layer::Overlay    => WlLayer::Overlay,
+            Layer::Bottom => WlLayer::Bottom,
+            Layer::Top => WlLayer::Top,
+            Layer::Overlay => WlLayer::Overlay,
         }
     }
 }
@@ -162,15 +183,15 @@ impl Layer {
 pub struct LayerAnchor(Anchor);
 
 impl LayerAnchor {
-    pub const NONE:   Self = Self(Anchor::empty());
+    pub const NONE: Self = Self(Anchor::empty());
 
-    pub const TOP:    Self = Self(Anchor::Top);
+    pub const TOP: Self = Self(Anchor::Top);
     pub const BOTTOM: Self = Self(Anchor::Bottom);
-    pub const LEFT:   Self = Self(Anchor::Left);
-    pub const RIGHT:  Self = Self(Anchor::Right);
+    pub const LEFT: Self = Self(Anchor::Left);
+    pub const RIGHT: Self = Self(Anchor::Right);
 
     pub const HORIZONTAL: Self = Self(Anchor::Left.union(Anchor::Right));
-    pub const VERTICAL:   Self = Self(Anchor::Top.union(Anchor::Bottom));
+    pub const VERTICAL: Self = Self(Anchor::Top.union(Anchor::Bottom));
 
     pub fn contains(self, other: Self) -> bool {
         self.0.contains(other.0)
@@ -203,7 +224,7 @@ pub enum KeyboardInteractivity {
 impl KeyboardInteractivity {
     pub(crate) fn check(self, shell_version: u32) -> Result<(), WaylandError> {
         if self == Self::OnDemand && shell_version < 4 {
-            return Err(WaylandError::ProtocolTooOld{
+            return Err(WaylandError::ProtocolTooOld {
                 protocol: "zwlr_layer_shell_v1 (on-demand keyboard)",
                 required: 4,
                 found: shell_version,
@@ -214,7 +235,7 @@ impl KeyboardInteractivity {
 
     pub(crate) fn to_wayland(self) -> zwlr_layer_surface_v1::KeyboardInteractivity {
         match self {
-            Self::None      => zwlr_layer_surface_v1::KeyboardInteractivity::None,
+            Self::None => zwlr_layer_surface_v1::KeyboardInteractivity::None,
             Self::Exclusive => zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive,
             Self::OnDemand => zwlr_layer_surface_v1::KeyboardInteractivity::OnDemand,
         }
@@ -266,24 +287,26 @@ impl ToplevelConfig {
 
     fn validate(&self) -> Result<(), WaylandError> {
         if let Some(size) = self.min_size
-            && (size.0 < 0 || size.1 < 0) {
-                return Err(WaylandError::InvalidSurfaceConfig {
-                    role: "toplevel",
-                    field: "min_size",
-                    value: format!("({}, {})", size.0, size.1),
-                    reason: "min size can not be negative",
-                });
-            }
+            && (size.0 < 0 || size.1 < 0)
+        {
+            return Err(WaylandError::InvalidSurfaceConfig {
+                role: "toplevel",
+                field: "min_size",
+                value: format!("({}, {})", size.0, size.1),
+                reason: "min size can not be negative",
+            });
+        }
 
         if let Some(size) = self.max_size
-            && (size.0 < 0 || size.1 < 0) {
-                return Err(WaylandError::InvalidSurfaceConfig {
-                    role: "toplevel",
-                    field: "max_size",
-                    value: format!("({}, {})", size.0, size.1),
-                    reason: "max size can not be negative",
-                });
-            }
+            && (size.0 < 0 || size.1 < 0)
+        {
+            return Err(WaylandError::InvalidSurfaceConfig {
+                role: "toplevel",
+                field: "max_size",
+                value: format!("({}, {})", size.0, size.1),
+                reason: "max size can not be negative",
+            });
+        }
 
         Ok(())
     }
@@ -324,10 +347,8 @@ mod tests {
 
     #[test]
     fn zero_height_needs_vertical_anchor() {
-        let bad = LayerConfig::builder("test")
-            .anchor(LayerAnchor::TOP)
-            .size(Size::new(300, 0))
-            .build();
+        let bad =
+            LayerConfig::builder("test").anchor(LayerAnchor::TOP).size(Size::new(300, 0)).build();
         assert!(bad.is_err());
 
         let ok = LayerConfig::builder("test")

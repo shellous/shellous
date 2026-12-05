@@ -8,12 +8,21 @@ pub(crate) enum Event<'a> {
     /// The focused output switched to this workspace.
     Workspace(WorkspaceId),
     /// Focus moved to this output, which shows this workspace.
-    FocusedMonitor { name: &'a str, workspace: Option<WorkspaceId> },
+    FocusedMonitor {
+        name: &'a str,
+        workspace: Option<WorkspaceId>,
+    },
     /// The focused window's class and title (both empty: no focus).
-    ActiveWindow { class: &'a str, title: &'a str },
+    ActiveWindow {
+        class: &'a str,
+        title: &'a str,
+    },
     /// The focused window's address (`None`: no focus).
     ActiveWindowAddress(Option<u64>),
-    WindowTitle { address: u64, title: &'a str },
+    WindowTitle {
+        address: u64,
+        title: &'a str,
+    },
     /// Workspaces were created, destroyed, renamed, or their window counts
     /// changed: refetch the list.
     Workspaces,
@@ -27,9 +36,14 @@ pub(crate) fn parse(line: &str) -> Event<'_> {
         return Event::Ignored;
     };
     match name {
-        "workspacev2" => data.split_once(',').and_then(|(id, _)| id.parse().ok()).map_or(Event::Ignored, Event::Workspace),
+        "workspacev2" => data
+            .split_once(',')
+            .and_then(|(id, _)| id.parse().ok())
+            .map_or(Event::Ignored, Event::Workspace),
         "focusedmonv2" => match data.split_once(',') {
-            Some((name, workspace)) => Event::FocusedMonitor { name, workspace: workspace.parse().ok() },
+            Some((name, workspace)) => {
+                Event::FocusedMonitor { name, workspace: workspace.parse().ok() }
+            }
             None => Event::Ignored,
         },
         "activewindow" => {
@@ -39,12 +53,15 @@ pub(crate) fn parse(line: &str) -> Event<'_> {
         }
         "activewindowv2" => Event::ActiveWindowAddress(address(data)),
         "windowtitlev2" => match data.split_once(',') {
-            Some((addr, title)) => address(addr).map_or(Event::Ignored, |address| Event::WindowTitle { address, title }),
+            Some((addr, title)) => address(addr)
+                .map_or(Event::Ignored, |address| Event::WindowTitle { address, title }),
             None => Event::Ignored,
         },
-        "createworkspacev2" | "destroyworkspacev2" | "renameworkspace" | "openwindow" | "closewindow"
-        | "movewindowv2" | "fullscreen" => Event::Workspaces,
-        "moveworkspacev2" | "monitoraddedv2" | "monitorremovedv2" | "monitorremoved" => Event::Monitors,
+        "createworkspacev2" | "destroyworkspacev2" | "renameworkspace" | "openwindow"
+        | "closewindow" | "movewindowv2" | "fullscreen" => Event::Workspaces,
+        "moveworkspacev2" | "monitoraddedv2" | "monitorremovedv2" | "monitorremoved" => {
+            Event::Monitors
+        }
         _ => Event::Ignored,
     }
 }

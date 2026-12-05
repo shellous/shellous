@@ -52,7 +52,9 @@ pub(crate) fn read(root: &Path) -> Snapshot {
 
 /// The value of `POWER_SUPPLY_<key>` in a uevent file.
 fn property<'a>(uevent: &'a str, key: &str) -> Option<&'a str> {
-    uevent.lines().find_map(|line| line.strip_prefix("POWER_SUPPLY_")?.strip_prefix(key)?.strip_prefix('='))
+    uevent
+        .lines()
+        .find_map(|line| line.strip_prefix("POWER_SUPPLY_")?.strip_prefix(key)?.strip_prefix('='))
 }
 
 fn cell(uevent: &str) -> Cell {
@@ -114,7 +116,13 @@ fn combine(cells: &[Cell], on_ac: bool) -> Snapshot {
     let minutes = hours.map(|h| (h * 60.0).round()).filter(|m| (1.0..48.0 * 60.0).contains(m));
     let time_left = minutes.map(|m| Duration::from_secs(m as u64 * 60));
 
-    Snapshot { present: true, percent: percent.round().clamp(0.0, 100.0) as u8, status, on_ac, time_left }
+    Snapshot {
+        present: true,
+        percent: percent.round().clamp(0.0, 100.0) as u8,
+        status,
+        on_ac,
+        time_left,
+    }
 }
 
 #[cfg(test)]
@@ -128,7 +136,8 @@ mod tests {
     fn fake(supplies: &[(&str, &str)]) -> PathBuf {
         static N: AtomicU32 = AtomicU32::new(0);
         let n = N.fetch_add(1, Ordering::Relaxed);
-        let root = std::env::temp_dir().join(format!("shellous-battery-{}-{n}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("shellous-battery-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         for (name, uevent) in supplies {
             std::fs::create_dir_all(root.join(name)).unwrap();
@@ -162,13 +171,20 @@ mod tests {
     fn charging_counts_time_to_full() {
         let bat = BAT.replace("Discharging", "Charging");
         let s = read(&fake(&[("BAT0", &bat), ("ADP0", AC_ON)]));
-        assert_eq!((s.status, s.on_ac, s.time_left), (Status::Charging, true, Some(Duration::from_secs(4 * 3600))));
+        assert_eq!(
+            (s.status, s.on_ac, s.time_left),
+            (Status::Charging, true, Some(Duration::from_secs(4 * 3600)))
+        );
     }
 
     #[test]
     fn topping_off_has_no_time_left() {
         let bat = BAT.replace("Discharging", "Charging").replace("40000000", "79990000");
-        assert_eq!(read(&fake(&[("BAT0", &bat)])).time_left, None, "seconds from full round to nothing");
+        assert_eq!(
+            read(&fake(&[("BAT0", &bat)])).time_left,
+            None,
+            "seconds from full round to nothing"
+        );
     }
 
     #[test]
@@ -188,7 +204,10 @@ mod tests {
 
     #[test]
     fn device_batteries_and_absent_ones_are_ignored() {
-        let mouse = BAT.replace("POWER_SUPPLY_TYPE=Battery", "POWER_SUPPLY_TYPE=Battery\nPOWER_SUPPLY_SCOPE=Device");
+        let mouse = BAT.replace(
+            "POWER_SUPPLY_TYPE=Battery",
+            "POWER_SUPPLY_TYPE=Battery\nPOWER_SUPPLY_SCOPE=Device",
+        );
         let empty_bay = BAT.replace("PRESENT=1", "PRESENT=0");
         let s = read(&fake(&[("hidpp_battery_0", &mouse), ("BAT1", &empty_bay), ("ADP0", AC_ON)]));
         assert_eq!(s, Snapshot { on_ac: true, ..Snapshot::default() });

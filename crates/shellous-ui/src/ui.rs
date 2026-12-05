@@ -9,7 +9,8 @@ use shellous_text::with_atlas;
 use shellous_types::{KeyEvent, Rect, Size};
 
 use crate::tree::{
-    Damage, HoverHandler, KeyHandler, NodeId, ScrollEvent, ScrollWrite, Tree, UiStats, Visible, VisibleHandler,
+    Damage, HoverHandler, KeyHandler, NodeId, ScrollEvent, ScrollWrite, Tree, UiStats, Visible,
+    VisibleHandler,
 };
 use crate::view::{BuildCx, View};
 
@@ -122,7 +123,11 @@ impl Ui {
             let damage = tree.damage(kind);
             with_atlas(|atlas| {
                 let dirty = atlas.take_dirty();
-                let upload = dirty.map(|dirty| AtlasUpload { size: atlas.size(), pixels: atlas.pixels(), dirty });
+                let upload = dirty.map(|dirty| AtlasUpload {
+                    size: atlas.size(),
+                    pixels: atlas.pixels(),
+                    dirty,
+                });
                 draw(tree.quads(), damage, upload)
             })
         };
@@ -182,12 +187,17 @@ impl Ui {
         };
         match swiped {
             Some(id) => {
-                let swipe = self.swipe.get_or_insert_with(|| Swipe { node: id, samples: VecDeque::new() });
+                let swipe =
+                    self.swipe.get_or_insert_with(|| Swipe { node: id, samples: VecDeque::new() });
                 if swipe.node != id {
                     *swipe = Swipe { node: id, samples: VecDeque::new() };
                 }
                 swipe.samples.push_back((time, event.dx, event.dy));
-                while swipe.samples.front().is_some_and(|s| time.wrapping_sub(s.0) > SWIPE_WINDOW_MS) {
+                while swipe
+                    .samples
+                    .front()
+                    .is_some_and(|s| time.wrapping_sub(s.0) > SWIPE_WINDOW_MS)
+                {
                     swipe.samples.pop_front();
                 }
             }
@@ -201,8 +211,11 @@ impl Ui {
     /// (kinetic scrolling). Returns whether it did.
     pub fn scroll_end(&mut self, time: u32) -> bool {
         let Some(swipe) = self.swipe.take() else { return false };
-        let samples: Vec<_> =
-            swipe.samples.into_iter().filter(|s| time.wrapping_sub(s.0) <= SWIPE_WINDOW_MS).collect();
+        let samples: Vec<_> = swipe
+            .samples
+            .into_iter()
+            .filter(|s| time.wrapping_sub(s.0) <= SWIPE_WINDOW_MS)
+            .collect();
         // Resting before lifting, or a single step: no speed to carry on.
         let (Some(first), Some(last)) = (samples.first(), samples.last()) else { return false };
         let span = last.0.wrapping_sub(first.0);
@@ -309,7 +322,8 @@ impl Ui {
             }
             self.path.retain(|id| tree.node(*id).is_some_and(|n| n.handlers.on_hover.is_some()));
 
-            let handler = |id: &NodeId| -> Option<HoverHandler> { tree.node(*id)?.handlers.on_hover.clone() };
+            let handler =
+                |id: &NodeId| -> Option<HoverHandler> { tree.node(*id)?.handlers.on_hover.clone() };
             // Leaves first, deepest first; then enters, outermost first.
             let leaves = self.hovered.iter().rev().filter(|id| !self.path.contains(id));
             let enters = self.path.iter().filter(|id| !self.hovered.contains(id));

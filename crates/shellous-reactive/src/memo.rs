@@ -47,7 +47,8 @@ impl<T: PartialEq, F: FnMut() -> T> Computation for MemoComputation<T, F> {
 /// `f` should only read signals. Writing signals inside a memo is not supported.
 pub fn memo<T: PartialEq + 'static>(f: impl FnMut() -> T + 'static) -> Memo<T> {
     let value = Rc::new(RefCell::new(None::<T>));
-    let compute: Rc<dyn Computation> = Rc::new(MemoComputation { value: Rc::clone(&value), f: RefCell::new(f) });
+    let compute: Rc<dyn Computation> =
+        Rc::new(MemoComputation { value: Rc::clone(&value), f: RefCell::new(f) });
     let value: Rc<dyn Any> = value;
     Memo { id: runtime::create_node(Kind::Memo, Some(value), Some(compute)), ty: PhantomData }
 }

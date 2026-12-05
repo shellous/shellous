@@ -11,16 +11,16 @@ mod keyboard;
 mod output;
 mod role;
 mod seat;
+#[cfg(feature = "hyprland")]
+mod shortcuts;
 mod source;
 mod state;
 mod surface;
 mod wayland;
-#[cfg(feature = "hyprland")]
-mod shortcuts;
 
 pub use config::{
-    IntoSurfaceConfig, KeyboardInteractivity, Layer, LayerAnchor, LayerConfig, LayerConfigBuilder, Margin, SurfaceConfig,
-    ToplevelConfig, ToplevelConfigBuilder,
+    IntoSurfaceConfig, KeyboardInteractivity, Layer, LayerAnchor, LayerConfig, LayerConfigBuilder,
+    Margin, SurfaceConfig, ToplevelConfig, ToplevelConfigBuilder,
 };
 pub use error::WaylandError;
 pub use event::{Keymap, ScrollSource, WaylandEvent};

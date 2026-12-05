@@ -15,7 +15,8 @@ struct Call<F>(RefCell<F>);
 
 impl<F: FnMut()> Computation for Call<F> {
     fn run(&self) -> bool {
-        let mut f = self.0.try_borrow_mut().unwrap_or_else(|_| panic!("binding reran while still running"));
+        let mut f =
+            self.0.try_borrow_mut().unwrap_or_else(|_| panic!("binding reran while still running"));
         f();
         false
     }

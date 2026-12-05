@@ -33,12 +33,13 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use shellous::{
-    Align, Animate, App, Fit, Font, Image, KeyEvent, KeyboardInteractivity, Keysym, Layer, LayerAnchor, LayerConfig,
-    OutputInfo, ReadSignal, Rgba, Signal, Size, View, Visible, column, fill, image, memo, rect, resource, row,
-    set_default_font, show, signal, spacer, text, zstack,
+    Align, Animate, App, Fit, Font, Image, KeyEvent, KeyboardInteractivity, Keysym, Layer,
+    LayerAnchor, LayerConfig, OutputInfo, ReadSignal, Rgba, Signal, Size, View, Visible, column,
+    fill, image, memo, rect, resource, row, set_default_font, show, signal, spacer, text, zstack,
 };
 
-static FONT: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/assets/Satoshi-Regular.otf"));
+static FONT: &[u8] =
+    include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/assets/Satoshi-Regular.otf"));
 
 const BASE: Rgba = Rgba::hex(0x1e1e2ef2);
 const SURFACE: Rgba = Rgba::hex(0x313244ff);
@@ -66,7 +67,8 @@ fn wallpapers() -> Vec<PathBuf> {
         .flatten()
         .filter_map(|entry| Some(entry.ok()?.path()))
         .filter(|path| {
-            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+            let ext =
+                path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
             matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "webp")
         })
         .collect();
@@ -93,9 +95,10 @@ fn apply(current: Signal<Option<PathBuf>>, path: &Path) {
     tracing::info!(?path, "wallpaper chosen");
     current.set(Some(path.to_owned()));
     let file = state_file();
-    let saved = file.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| {
-        std::fs::write(&file, path.as_os_str().as_encoded_bytes())
-    });
+    let saved = file
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::write(&file, path.as_os_str().as_encoded_bytes()));
     if let Err(error) = saved {
         tracing::warn!(?file, %error, "cannot remember the wallpaper");
     }
@@ -139,15 +142,27 @@ fn picker(current: Signal<Option<PathBuf>>, open: Signal<bool>) -> impl View {
     let files: Rc<[PathBuf]> = wallpapers().into();
     let count = files.len();
     // Starts on the current wallpaper.
-    let start = current.with_untracked(|c| c.as_ref().and_then(|c| files.iter().position(|f| f == c)));
+    let start =
+        current.with_untracked(|c| c.as_ref().and_then(|c| files.iter().position(|f| f == c)));
     let selected = signal(start.unwrap_or(0));
     let offset = signal(0.0f32);
 
     let name = {
         let files = Rc::clone(&files);
-        move || files.get(selected.get()).and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned())
+        move || {
+            files
+                .get(selected.get())
+                .and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().into_owned())
+        }
     };
-    let position = move || if count == 0 { "no wallpapers".to_owned() } else { format!("{} / {count}", selected.get() + 1) };
+    let position = move || {
+        if count == 0 {
+            "no wallpapers".to_owned()
+        } else {
+            format!("{} / {count}", selected.get() + 1)
+        }
+    };
 
     let keys = {
         let files = Rc::clone(&files);
@@ -156,7 +171,9 @@ fn picker(current: Signal<Option<PathBuf>>, open: Signal<bool>) -> impl View {
                 return false;
             }
             let last = count.saturating_sub(1);
-            let moved = |by: isize| selected.update(|i| *i = (*i as isize + by).clamp(0, last as isize) as usize);
+            let moved = |by: isize| {
+                selected.update(|i| *i = (*i as isize + by).clamp(0, last as isize) as usize)
+            };
             match key.keysym {
                 Keysym::Left | Keysym::h => moved(-1),
                 Keysym::Right | Keysym::l => moved(1),
@@ -220,12 +237,15 @@ fn cell(
     let wanted = signal(None::<Size>);
     let thumb = {
         let path = path.clone();
-        resource(move || wanted.get().map(|size| (path.clone(), size)), |job| {
-            let (path, size) = job?;
-            Image::open_scaled(&path, size, Fit::Cover)
-                .inspect_err(|error| tracing::warn!(?path, %error, "cannot decode thumbnail"))
-                .ok()
-        })
+        resource(
+            move || wanted.get().map(|size| (path.clone(), size)),
+            |job| {
+                let (path, size) = job?;
+                Image::open_scaled(&path, size, Fit::Cover)
+                    .inspect_err(|error| tracing::warn!(?path, %error, "cannot decode thumbnail"))
+                    .ok()
+            },
+        )
     };
     let hovered = signal(false);
     let is_selected = memo(move || selected.get() == index);
@@ -259,7 +279,13 @@ fn cell(
                 .border(outline.tween(120), outline_color.tween(120)),
         )
         .child(show(in_use, || {
-            rect().size(10, 10).radius(5).background(GREEN).border(2, BASE).translate_x(CELL.0 - 18.0).translate_y(8)
+            rect()
+                .size(10, 10)
+                .radius(5)
+                .background(GREEN)
+                .border(2, BASE)
+                .translate_x(CELL.0 - 18.0)
+                .translate_y(8)
         }))
 }
 

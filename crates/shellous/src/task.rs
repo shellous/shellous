@@ -53,9 +53,9 @@ pub fn spawn_blocking<T: Send + 'static>(
 ) -> Task {
     let cancelled = Arc::new(AtomicBool::new(false));
     let (key, sender) = RUNTIME.with_borrow_mut(|runtime| {
-        let runtime = runtime
-            .as_mut()
-            .expect("spawn_blocking needs a shellous event loop on this thread: create the App first");
+        let runtime = runtime.as_mut().expect(
+            "spawn_blocking needs a shellous event loop on this thread: create the App first",
+        );
         let done: Done = Box::new(move |result| match result.downcast::<T>() {
             Ok(value) => done(*value),
             Err(_) => unreachable!("a task's result has the type it was spawned with"),
@@ -68,7 +68,8 @@ pub fn spawn_blocking<T: Send + 'static>(
         if flag.load(Ordering::Relaxed) {
             return;
         }
-        let result = catch_unwind(AssertUnwindSafe(work)).map(|v| Box::new(v) as Box<dyn Any + Send>);
+        let result =
+            catch_unwind(AssertUnwindSafe(work)).map(|v| Box::new(v) as Box<dyn Any + Send>);
         // The loop may be gone (shutting down): nothing to deliver to.
         let _ = sender.send((key, result.map_err(|_| ())));
     }));
@@ -126,14 +127,17 @@ impl Task {
         self.cancelled.store(true, Ordering::Relaxed);
         // The result callback may hold signals of a scope being disposed.
         // Dropped outside the borrow: it may own other tasks' handles.
-        let done = RUNTIME.with_borrow_mut(|runtime| runtime.as_mut().and_then(|r| r.pending.remove(self.key)));
+        let done = RUNTIME
+            .with_borrow_mut(|runtime| runtime.as_mut().and_then(|r| r.pending.remove(self.key)));
         drop(done);
     }
 
     /// False once the result was delivered or the task cancelled.
     pub fn is_pending(&self) -> bool {
         !self.cancelled.load(Ordering::Relaxed)
-            && RUNTIME.with_borrow(|runtime| runtime.as_ref().is_some_and(|r| r.pending.contains_key(self.key)))
+            && RUNTIME.with_borrow(|runtime| {
+                runtime.as_ref().is_some_and(|r| r.pending.contains_key(self.key))
+            })
     }
 }
 
@@ -167,7 +171,8 @@ pub fn install<D: 'static>(handle: &LoopHandle<'static, D>) -> Result<(), calloo
     handle
         .insert_source(channel, |event, _, _| {
             let channel::Event::Msg((key, result)) = event else { return };
-            let done = RUNTIME.with_borrow_mut(|runtime| runtime.as_mut().and_then(|r| r.pending.remove(key)));
+            let done = RUNTIME
+                .with_borrow_mut(|runtime| runtime.as_mut().and_then(|r| r.pending.remove(key)));
             match (done, result) {
                 (Some(done), Ok(value)) => batch(|| done(value)),
                 (Some(_), Err(())) => tracing::error!(?key, "background task panicked"),
@@ -220,7 +225,9 @@ fn pool() -> &'static Pool {
         Pool {
             state: Mutex::new(PoolState { queue: VecDeque::new(), threads: 0, idle: 0 }),
             wake: Condvar::new(),
-            max_threads: std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, MAX_THREADS),
+            max_threads: std::thread::available_parallelism()
+                .map_or(1, |n| n.get())
+                .clamp(1, MAX_THREADS),
         }
     });
     &POOL
@@ -261,7 +268,9 @@ impl Pool {
         // A woken worker counts as idle until it runs, so compare against
         // the whole queue: a burst of jobs still gets more threads.
         if state.queue.len() > state.idle && state.threads < self.max_threads {
-            let spawned = std::thread::Builder::new().name("shellous-worker".into()).spawn(move || self.work());
+            let spawned = std::thread::Builder::new()
+                .name("shellous-worker".into())
+                .spawn(move || self.work());
             match spawned {
                 Ok(_) => state.threads += 1,
                 // The queued job waits for a running worker, if any.
@@ -281,7 +290,8 @@ impl Pool {
                 continue;
             }
             state.idle += 1;
-            let (guard, wait) = self.wake.wait_timeout(state, IDLE_EXIT).unwrap_or_else(|e| e.into_inner());
+            let (guard, wait) =
+                self.wake.wait_timeout(state, IDLE_EXIT).unwrap_or_else(|e| e.into_inner());
             state = guard;
             state.idle -= 1;
             if wait.timed_out() && state.queue.is_empty() {

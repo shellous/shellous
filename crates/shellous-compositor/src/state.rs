@@ -117,7 +117,9 @@ impl Compositor {
     /// owned by the current scope.
     pub fn active_workspace_on(&self, output: impl Into<String>) -> Memo<Option<WorkspaceId>> {
         let (monitors, output) = (self.monitors, output.into());
-        memo(move || monitors.with(|m| m.iter().find(|m| m.name == output).map(|m| m.active_workspace)))
+        memo(move || {
+            monitors.with(|m| m.iter().find(|m| m.name == output).map(|m| m.active_workspace))
+        })
     }
 
     /// Asks the compositor to show workspace `id`. Failures are logged; the
@@ -154,7 +156,10 @@ impl Store {
 
     /// The focused output now shows `id`.
     pub fn set_active_workspace(&self, id: WorkspaceId) {
-        let changed = self.0.monitors.with_untracked(|m| m.iter().any(|m| m.focused && m.active_workspace != id));
+        let changed = self
+            .0
+            .monitors
+            .with_untracked(|m| m.iter().any(|m| m.focused && m.active_workspace != id));
         if changed {
             self.0.monitors.update(|m| {
                 for m in m.iter_mut().filter(|m| m.focused) {
@@ -200,7 +205,11 @@ impl Store {
             return;
         }
         self.0.active_window.update(|w| {
-            let w = w.get_or_insert_with(|| Window { address: 0, class: String::new(), title: String::new() });
+            let w = w.get_or_insert_with(|| Window {
+                address: 0,
+                class: String::new(),
+                title: String::new(),
+            });
             replace(&mut w.class, class);
             replace(&mut w.title, title);
         });
@@ -212,19 +221,27 @@ impl Store {
             self.set_active_window(None);
             return;
         };
-        let same = self.0.active_window.with_untracked(|w| w.as_ref().is_some_and(|w| w.address == address));
+        let same = self
+            .0
+            .active_window
+            .with_untracked(|w| w.as_ref().is_some_and(|w| w.address == address));
         if !same {
             self.0.active_window.update(|w| {
-                w.get_or_insert_with(|| Window { address, class: String::new(), title: String::new() }).address =
-                    address;
+                w.get_or_insert_with(|| Window {
+                    address,
+                    class: String::new(),
+                    title: String::new(),
+                })
+                .address = address;
             });
         }
     }
 
     /// Window `address` was retitled. Ignored unless it has focus.
     pub fn set_window_title(&self, address: u64, title: &str) {
-        let changed =
-            self.0.active_window.with_untracked(|w| w.as_ref().is_some_and(|w| w.address == address && w.title != title));
+        let changed = self.0.active_window.with_untracked(|w| {
+            w.as_ref().is_some_and(|w| w.address == address && w.title != title)
+        });
         if changed {
             self.0.active_window.update(|w| {
                 if let Some(w) = w {

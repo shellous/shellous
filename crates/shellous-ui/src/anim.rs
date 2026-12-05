@@ -94,7 +94,10 @@ impl Spring {
 pub enum Transition {
     /// Fixed duration with an easing curve. Retargeting restarts from the
     /// current value.
-    Tween { duration: Duration, easing: Easing },
+    Tween {
+        duration: Duration,
+        easing: Easing,
+    },
     Spring(Spring),
 }
 
@@ -303,7 +306,13 @@ impl Look {
     fn with<S: Slot>(mut self, v: S::T) -> Self {
         let Some(value) = v.to_vec4() else { return self };
         self.poses.retain(|p| p.key != S::KEY);
-        self.poses.push(Pose { key: S::KEY, epsilon: S::EPSILON, apply: apply::<S>, current: current::<S>, value });
+        self.poses.push(Pose {
+            key: S::KEY,
+            epsilon: S::EPSILON,
+            apply: apply::<S>,
+            current: current::<S>,
+            value,
+        });
         self
     }
 }
@@ -396,7 +405,8 @@ impl Running {
                 while remaining > 0.0 {
                     let h = remaining.min(SUBSTEP);
                     for i in 0..4 {
-                        let force = -s.stiffness * (self.value[i] - self.to[i]) - s.damping * self.velocity[i];
+                        let force = -s.stiffness * (self.value[i] - self.to[i])
+                            - s.damping * self.velocity[i];
                         // Semi-implicit Euler: stable for stiff springs at this step.
                         self.velocity[i] += force / s.mass * h;
                         self.value[i] += self.velocity[i] * h;
@@ -404,7 +414,9 @@ impl Running {
                     remaining -= h;
                 }
                 let eps = self.epsilon;
-                (0..4).all(|i| (self.value[i] - self.to[i]).abs() < eps && self.velocity[i].abs() < eps * 10.0)
+                (0..4).all(|i| {
+                    (self.value[i] - self.to[i]).abs() < eps && self.velocity[i].abs() < eps * 10.0
+                })
             }
         };
         self.last = Some(now);
@@ -432,13 +444,18 @@ mod tests {
 
     #[test]
     fn easings_hit_their_endpoints() {
-        for e in [Easing::Linear, Easing::EaseIn, Easing::EaseOut, Easing::EaseInOut, Easing::OutBack] {
+        for e in
+            [Easing::Linear, Easing::EaseIn, Easing::EaseOut, Easing::EaseInOut, Easing::OutBack]
+        {
             assert!(e.apply(0.0).abs() < 1e-6, "{e:?} at 0");
             assert!((e.apply(1.0) - 1.0).abs() < 1e-6, "{e:?} at 1");
         }
         assert!(Easing::EaseOut.apply(0.5) > 0.5, "ease-out is ahead at the midpoint");
         assert!(Easing::EaseIn.apply(0.5) < 0.5);
-        assert!((0..10).map(|i| Easing::OutBack.apply(i as f32 / 10.0)).any(|v| v > 1.0), "out-back overshoots");
+        assert!(
+            (0..10).map(|i| Easing::OutBack.apply(i as f32 / 10.0)).any(|v| v > 1.0),
+            "out-back overshoots"
+        );
     }
 
     fn node() -> NodeId {

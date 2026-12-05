@@ -50,7 +50,9 @@ impl Server {
             .insert_source(source, move |_, listener, _| {
                 loop {
                     match listener.accept() {
-                        Ok((stream, _)) => serve(&accept_handle, stream, Rc::clone(&handler), Rc::clone(&open)),
+                        Ok((stream, _)) => {
+                            serve(&accept_handle, stream, Rc::clone(&handler), Rc::clone(&open))
+                        }
                         Err(error) if error.kind() == ErrorKind::WouldBlock => break,
                         Err(error) => {
                             tracing::warn!(%error, "ipc: accept failed");
@@ -92,7 +94,8 @@ fn listen(path: &Path) -> Result<UnixListener, IpcError> {
         Ok(listener) => Ok(listener),
         Err(error) if error.kind() == ErrorKind::AddrInUse => {
             if UnixStream::connect(path).is_ok() {
-                let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                let name =
+                    path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
                 return Err(IpcError::Taken(name));
             }
             // Left by a shell that died.
@@ -124,7 +127,12 @@ impl Drop for Open {
 /// wake-up reads or writes as far as the socket allows, and the rest waits
 /// for the next one. A client that never reads its reply only holds its own
 /// connection (one of `MAX_CONNECTIONS`).
-fn serve<D: 'static>(handle: &LoopHandle<'static, D>, stream: UnixStream, handler: Handler<D>, open: Rc<Cell<usize>>) {
+fn serve<D: 'static>(
+    handle: &LoopHandle<'static, D>,
+    stream: UnixStream,
+    handler: Handler<D>,
+    open: Rc<Cell<usize>>,
+) {
     if open.get() >= MAX_CONNECTIONS || stream.set_nonblocking(true).is_err() {
         return; // dropped: closed
     }
@@ -146,12 +154,16 @@ fn serve<D: 'static>(handle: &LoopHandle<'static, D>, stream: UnixStream, handle
                             Ok(request) => (handler.borrow_mut())(request, data),
                             Err(error) => Reply::Error(error.to_string()),
                         },
-                        Ok(n) if request.len() + n > MAX_REQUEST => Reply::Error("request too long".into()),
+                        Ok(n) if request.len() + n > MAX_REQUEST => {
+                            Reply::Error("request too long".into())
+                        }
                         Ok(n) => {
                             request.extend_from_slice(&chunk[..n]);
                             continue;
                         }
-                        Err(error) if error.kind() == ErrorKind::WouldBlock => return Ok(PostAction::Continue),
+                        Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                            return Ok(PostAction::Continue);
+                        }
                         Err(error) if error.kind() == ErrorKind::Interrupted => continue,
                         // Removing the source drops the stream, which closes it.
                         Err(_) => return Ok(PostAction::Remove),
@@ -165,7 +177,9 @@ fn serve<D: 'static>(handle: &LoopHandle<'static, D>, stream: UnixStream, handle
                             return Ok(PostAction::Remove);
                         }
                     }
-                    Err(error) if error.kind() == ErrorKind::WouldBlock => return Ok(PostAction::Continue),
+                    Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                        return Ok(PostAction::Continue);
+                    }
                     Err(error) if error.kind() == ErrorKind::Interrupted => {}
                     Err(_) => return Ok(PostAction::Remove),
                 },
