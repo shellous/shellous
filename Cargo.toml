@@ -5,7 +5,7 @@ members = ["crates/*"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-license = "Apache-2.0"
+license = "MIT"
 
 [workspace.dependencies]
 shellous-wayland    = { path = "crates/shellous-wayland", default-features = false }
@@ -14,11 +14,11 @@ shellous-types      = { path = "crates/shellous-types" }
 shellous-reactive   = { path = "crates/shellous-reactive" }
 shellous-ui         = { path = "crates/shellous-ui" }
 shellous-text       = { path = "crates/shellous-text" }
+shellous-image      = { path = "crates/shellous-image", default-features = false }
 shellous-compositor = { path = "crates/shellous-compositor", default-features = false }
 shellous-service    = { path = "crates/shellous-service" }
 shellous-battery    = { path = "crates/shellous-battery" }
 shellous-ipc        = { path = "crates/shellous-ipc" }
-shellous-image      = { path = "crates/shellous-image", default-features = false }
 
 # event loop
 calloop = "0.14.5"

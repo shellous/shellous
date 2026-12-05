@@ -951,6 +951,7 @@ impl<D: 'static> App<D> {
     ///   Sway       bindsym $mod+w exec shellous msg wallpapers
     ///   niri       Mod+W { spawn "shellous" "msg" "wallpapers"; }
     ///   ```
+    ///
     ///   `shellous list` shows the running shells and their actions.
     /// - Where the compositor has global shortcuts (Hyprland, with the
     ///   `hyprland` feature), each action is also one, `<app-id>:<action>`,
