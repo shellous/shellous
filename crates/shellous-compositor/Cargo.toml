@@ -1,8 +1,10 @@
 [package]
 name = "shellous-compositor"
+description = "Reactive compositor state and workspace control through extensible compositor backends."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [features]
 default = ["hyprland"]

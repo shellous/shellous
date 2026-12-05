@@ -1,8 +1,10 @@
 [package]
 name = "shellous-ipc"
+description = "Unix socket IPC and a command-line client for invoking named actions in running Shellous applications."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [features]
 # The listening side, on a calloop loop. The client and the `shellous`

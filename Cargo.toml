@@ -6,19 +6,20 @@ members = ["crates/*"]
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
+repository = "https://github.com/shellous/shellous"
 
 [workspace.dependencies]
-shellous-wayland    = { path = "crates/shellous-wayland", default-features = false }
-shellous-gfx        = { path = "crates/shellous-gfx" }
-shellous-types      = { path = "crates/shellous-types" }
-shellous-reactive   = { path = "crates/shellous-reactive" }
-shellous-ui         = { path = "crates/shellous-ui" }
-shellous-text       = { path = "crates/shellous-text" }
-shellous-image      = { path = "crates/shellous-image", default-features = false }
-shellous-compositor = { path = "crates/shellous-compositor", default-features = false }
-shellous-service    = { path = "crates/shellous-service" }
-shellous-battery    = { path = "crates/shellous-battery" }
-shellous-ipc        = { path = "crates/shellous-ipc" }
+shellous-wayland    = { version = "0.1.0", path = "crates/shellous-wayland", default-features = false }
+shellous-gfx        = { version = "0.1.0", path = "crates/shellous-gfx" }
+shellous-types      = { version = "0.1.0", path = "crates/shellous-types" }
+shellous-reactive   = { version = "0.1.0", path = "crates/shellous-reactive" }
+shellous-ui         = { version = "0.1.0", path = "crates/shellous-ui" }
+shellous-text       = { version = "0.1.0", path = "crates/shellous-text" }
+shellous-image      = { version = "0.1.0", path = "crates/shellous-image", default-features = false }
+shellous-compositor = { version = "0.1.0", path = "crates/shellous-compositor", default-features = false }
+shellous-service    = { version = "0.1.0", path = "crates/shellous-service" }
+shellous-battery    = { version = "0.1.0", path = "crates/shellous-battery" }
+shellous-ipc        = { version = "0.1.0", path = "crates/shellous-ipc" }
 
 # event loop
 calloop = "0.14.5"

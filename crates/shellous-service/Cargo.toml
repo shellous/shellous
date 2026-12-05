@@ -1,8 +1,10 @@
 [package]
 name = "shellous-service"
+description = "A common interface for integrating system services into a calloop event loop."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 calloop.workspace = true

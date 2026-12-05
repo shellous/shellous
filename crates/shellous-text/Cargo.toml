@@ -1,8 +1,10 @@
 [package]
 name = "shellous-text"
+description = "Font loading, text shaping, layout, glyph rasterization, and glyph atlas management."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 shellous-types.workspace = true

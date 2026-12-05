@@ -1,8 +1,10 @@
 [package]
 name = "shellous-image"
+description = "Image handles, decoding, downscaling, and pixel transfer to the renderer."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [features]
 default = ["decode"]

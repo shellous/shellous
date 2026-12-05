@@ -1,8 +1,10 @@
 [package]
 name = "shellous-battery"
+description = "Reactive battery and charging state monitoring on Linux using sysfs and kernel uevents."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 shellous-reactive.workspace = true
