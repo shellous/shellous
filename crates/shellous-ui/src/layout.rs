@@ -157,16 +157,20 @@ fn place_line(style: &LayoutStyle, content: Bounds, children: &[Child], horizont
         (Length::Fill(_), _) => 0.0,
     };
 
-    // Fills take all free space; otherwise justify distributes it.
-    let leftover = if weights > 0.0 { 0.0 } else { free };
+    // Fills take all free space; otherwise justify distributes it. Children
+    // that overflow (negative leftover) stick out on the side they are not
+    // aligned to, as in CSS: past the start with `End`, past both ends with
+    // `Center`. Spacing modes never overlap them.
+    let leftover = if weights > 0.0 { 0.0 } else { main_avail - fixed - gaps };
+    let spare = leftover.max(0.0);
     let (start, between) = match style.justify {
         Justify::Start => (0.0, 0.0),
         Justify::Center => (leftover / 2.0, 0.0),
         Justify::End => (leftover, 0.0),
-        Justify::SpaceBetween if n > 1 => (0.0, leftover / (n - 1) as f32),
+        Justify::SpaceBetween if n > 1 => (0.0, spare / (n - 1) as f32),
         Justify::SpaceBetween => (0.0, 0.0),
-        Justify::SpaceAround => (leftover / (2 * n) as f32, leftover / n as f32),
-        Justify::SpaceEvenly => (leftover / (n + 1) as f32, leftover / (n + 1) as f32),
+        Justify::SpaceAround => (spare / (2 * n) as f32, spare / n as f32),
+        Justify::SpaceEvenly => (spare / (n + 1) as f32, spare / (n + 1) as f32),
     };
 
     let (main_origin, cross_origin) = if horizontal { (content.x, content.y) } else { (content.y, content.x) };

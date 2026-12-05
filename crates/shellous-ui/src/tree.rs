@@ -16,6 +16,7 @@
 //! Steady-state frames allocate nothing: layout, painting and damage reuse
 //! buffers kept on the tree.
 
+use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -29,9 +30,9 @@ use shellous_reactive::Signal;
 use shellous_types::{Corner, KeyEvent, Rect, Rgba, Size};
 use slotmap::{SlotMap, new_key_type};
 
-use crate::anim::{Easing, Interpolate, Running, Transition, Vec4};
+use crate::anim::{Easing, Interpolate, Look, Running, Transition, Vec4};
 use crate::layout::{Bounds, Child, content_size, place_children_into};
-use crate::style::{Corners, LayoutStyle};
+use crate::style::{Corners, LayoutStyle, Length};
 
 new_key_type! {
     /// A node in a [`Ui`](crate::Ui) tree. Stable for the node's lifetime.
@@ -200,6 +201,27 @@ impl Scroll {
 /// A scroll offset to set, after the tree is released.
 pub(crate) type ScrollWrite = (Signal<f32>, f32);
 
+/// Where a node to scroll into view lies on one axis, relative to its
+/// scrolling ancestor's content, and the margins to keep around it.
+#[derive(Debug, Clone, Copy)]
+struct Span {
+    start: f32,
+    len: f32,
+    before: f32,
+    after: f32,
+}
+
+impl Span {
+    /// The offset closest to `current` that shows the span with its
+    /// margins in a `view`-long box, within `0..=max`. The far edge goes
+    /// first, so a span longer than the box shows its start.
+    fn offset_to_show(self, current: f32, view: f32, max: f32) -> f32 {
+        let lo = self.start - self.before;
+        let hi = self.start + self.len + self.after - view;
+        current.max(hi).min(lo).clamp(0.0, max)
+    }
+}
+
 /// What a node drew last frame, to detect changes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Drawn {
@@ -258,6 +280,32 @@ pub(crate) struct Node {
     reveal: bool,
     /// What its `on_visible` handler was last told.
     visible: Option<Visible>,
+    /// Per axis (x, y): glides to a new content size instead of jumping,
+    /// while that axis is `Fit` and its width or height binding animates.
+    fit_glide: [Option<FitGlide>; 2],
+    /// How it leaves when removed (see [`Element::exit`](crate::Element::exit)).
+    exit: Option<Box<(Look, Transition)>>,
+    /// Removed, animating out: drawn where it was, out of the layout, and
+    /// deleted once its animations end ([`Tree::remove`]).
+    leaving: bool,
+}
+
+/// A `Fit` axis that glides to each new content size.
+#[derive(Debug, Clone, Copy)]
+struct FitGlide {
+    transition: Transition,
+    /// The content size last aimed at...
+    target: Option<f32>,
+    /// ...and the size laid out with on the way there.
+    shown: Option<f32>,
+}
+
+/// Which way a [`Look`] animates: from it to the node's own values, or
+/// back to it.
+#[derive(Debug, Clone, Copy)]
+enum Way {
+    Arrive,
+    Leave,
 }
 
 /// What changed on screen since the last frame, in buffer pixels.
@@ -324,6 +372,8 @@ pub(crate) struct Tree {
     atlas_generation: u64,
     /// Props in motion, stepped once per frame.
     running: Vec<Running>,
+    /// Removed nodes animating out (see [`Tree::remove`]).
+    leaving: Vec<NodeId>,
     /// Called when the tree goes from clean to dirty: schedule a redraw.
     invalidate: Option<Rc<dyn Fn()>>,
     /// Inside `prepare`: changes made here are drawn by this same frame.
@@ -363,6 +413,7 @@ impl Tree {
             stats: UiStats::default(),
             atlas_generation: 0,
             running: Vec::new(),
+            leaving: Vec::new(),
             invalidate: None,
             preparing: false,
             layout_moved: false,
@@ -423,6 +474,9 @@ impl Tree {
             scroll_max: (0.0, 0.0),
             reveal: false,
             visible: None,
+            fit_glide: [None; 2],
+            exit: None,
+            leaving: false,
         })
     }
 
@@ -435,19 +489,127 @@ impl Tree {
                 c.parent = Some(parent);
             }
         }
-        let Some(node) = self.nodes.get_mut(parent) else { return };
-        if node.children == children {
+        let Some(node) = self.nodes.get(parent) else { return };
+        // Children animating out stay, at the place they had, until done.
+        let leaving = |c: &NodeId| self.nodes.get(*c).is_some_and(|n| n.leaving);
+        let next = if node.children.iter().any(leaving) {
+            let mut next = children.to_vec();
+            for (i, c) in node.children.iter().enumerate().filter(|(_, c)| leaving(c)) {
+                next.insert(i.min(next.len()), *c);
+            }
+            Cow::Owned(next)
+        } else {
+            Cow::Borrowed(children)
+        };
+        if node.children == *next {
             return;
         }
+        let node = &mut self.nodes[parent];
         node.children.clear();
-        node.children.extend_from_slice(children);
+        node.children.extend_from_slice(&next);
         self.mark_layout(parent);
         self.rebuild = true;
         self.wake(was_clean);
     }
 
     /// Removes `id` and its subtree. What they drew is damaged.
+    ///
+    /// A node with an [`exit`](crate::Element::exit) look that is on screen
+    /// leaves first: it stops taking input and room in the layout (its
+    /// siblings move at once), stays drawn where it was, and animates to the
+    /// look; then it is removed. Its reactive scope is already gone, so it
+    /// keeps the values it had.
     pub(crate) fn remove(&mut self, id: NodeId) {
+        if !self.start_exit(id) {
+            self.remove_now(id);
+        }
+    }
+
+    /// Starts `id`'s exit animation, if it has one and is on screen. True if
+    /// it is (now or already) leaving.
+    fn start_exit(&mut self, id: NodeId) -> bool {
+        let Some(node) = self.nodes.get_mut(id) else { return false };
+        if node.leaving {
+            return true;
+        }
+        if !node.ready {
+            return false;
+        }
+        let Some(exit) = node.exit.take() else { return false };
+        let (look, transition) = *exit;
+        let was_clean = self.is_clean();
+        let starting = self.running.is_empty();
+        let started = self.start_poses(id, &look, transition, Way::Leave);
+        if !started {
+            return false;
+        }
+        self.nodes[id].leaving = true;
+        self.leaving.push(id);
+        if let Some(parent) = self.nodes[id].parent {
+            self.mark_layout(parent);
+        }
+        if starting {
+            self.wake(was_clean);
+        }
+        true
+    }
+
+    /// Animates each prop `look` names, with `transition`: from the look's
+    /// value to the node's own (arriving) or from the node's own to the
+    /// look's (leaving). Props the node has no value for (no
+    /// background, not a text) are skipped. True if any started.
+    fn start_poses(&mut self, id: NodeId, look: &Look, transition: Transition, way: Way) -> bool {
+        let mut started = false;
+        for pose in &look.poses {
+            let Some(own) = self.nodes.get(id).and_then(|n| (pose.current)(n)) else { continue };
+            let (from, to) = match way {
+                Way::Arrive => (pose.value, own),
+                Way::Leave => (own, pose.value),
+            };
+            self.running.retain(|r| !(r.node == id && r.key == pose.key));
+            (pose.apply)(self, id, from);
+            self.running.push(Running::new(id, pose.key, pose.apply, pose.epsilon, (from, to), transition));
+            started = true;
+        }
+        started
+    }
+
+    /// Makes a node that has not been drawn yet arrive from `look`: its
+    /// first frame shows the look, then it animates to its own values.
+    pub(crate) fn enter(&mut self, id: NodeId, look: &Look, transition: Transition) {
+        if self.nodes.get(id).is_none_or(|n| n.ready) {
+            return;
+        }
+        let was_clean = self.is_clean();
+        let starting = self.running.is_empty();
+        if self.start_poses(id, look, transition, Way::Arrive) && starting {
+            self.wake(was_clean);
+        }
+    }
+
+    /// Makes `id` leave with `look` when removed (see [`Tree::remove`]).
+    pub(crate) fn set_exit(&mut self, id: NodeId, look: Look, transition: Transition) {
+        if let Some(node) = self.nodes.get_mut(id) {
+            node.exit = Some(Box::new((look, transition)));
+        }
+    }
+
+    /// Removes leaving nodes whose animations have ended.
+    fn finish_exits(&mut self) {
+        let mut i = 0;
+        while i < self.leaving.len() {
+            let id = self.leaving[i];
+            if self.running.iter().any(|r| r.node == id) {
+                i += 1;
+            } else {
+                self.leaving.swap_remove(i);
+                self.remove_now(id);
+            }
+        }
+    }
+
+    /// Removes `id` and its subtree at once.
+    fn remove_now(&mut self, id: NodeId) {
         let was_clean = self.is_clean();
         if let Some(parent) = self.nodes.get(id).and_then(|n| n.parent) {
             if let Some(p) = self.nodes.get_mut(parent) {
@@ -471,6 +633,7 @@ impl Tree {
         let nodes = &self.nodes;
         self.running.retain(|r| nodes.contains_key(r.node));
         self.patch.retain(|p| nodes.contains_key(*p));
+        self.leaving.retain(|l| nodes.contains_key(*l));
         self.rebuild = true;
         self.wake(was_clean);
     }
@@ -791,23 +954,34 @@ impl Tree {
                 y += ancestor.frame.y;
                 parent = ancestor.parent;
             }
-            let Some(scroller) = parent.and_then(|p| self.nodes.get(p)) else { continue };
-            let pad = scroller.style.padding;
-            let (frame, max) = (scroller.frame, scroller.scroll_max);
-            let mut want = |axis: Option<Signal<f32>>, start: f32, len: f32, before: f32, after: f32, view: f32, max: f32| {
-                let Some(offset) = axis.filter(|s| s.is_alive()) else { return };
+            let Some(scroller_id) = parent else { continue };
+            let Some(scroller) = self.nodes.get(scroller_id) else { continue };
+            let (pad, frame, max) = (scroller.style.padding, scroller.frame, scroller.scroll_max);
+            // Not drawn yet (just built): it starts at the node, with no
+            // glide from the top, which would pass, show (and load)
+            // everything on the way.
+            let jump = !scroller.ready;
+            let axes = [
+                (true, scroller.scroll.x, Span { start: x, len: w, before: pad.left, after: pad.right }, frame.w, max.0),
+                (false, scroller.scroll.y, Span { start: y, len: h, before: pad.top, after: pad.bottom }, frame.h, max.1),
+            ];
+            for (horizontal, axis, span, view, max) in axes {
+                let Some(offset) = axis.filter(|s| s.is_alive()) else { continue };
                 let current = offset.get_untracked().clamp(0.0, max);
-                let (lo, hi) = (start - before, start + len + after - view);
-                // The far edge first, so a node taller than the box shows its start.
-                let next = if hi > current { hi } else { current };
-                let next = if lo < next { lo } else { next };
-                let next = next.clamp(0.0, max);
-                if next != current {
-                    self.scroll_writes.push((offset, next));
+                let next = span.offset_to_show(current, view, max);
+                if next == current {
+                    continue;
                 }
-            };
-            want(scroller.scroll.x, x, w, pad.left, pad.right, frame.w, max.0);
-            want(scroller.scroll.y, y, h, pad.top, pad.bottom, frame.h, max.1);
+                if jump {
+                    // Shown now; the offset's binding then finds nothing to animate.
+                    if horizontal {
+                        self.animate_to::<slot::ScrollX>(scroller_id, next, None);
+                    } else {
+                        self.animate_to::<slot::ScrollY>(scroller_id, next, None);
+                    }
+                }
+                self.scroll_writes.push((offset, next));
+            }
         }
         self.reveal_pending.clear();
     }
@@ -866,6 +1040,9 @@ impl Tree {
         });
         // Writes made by `apply` never start animations.
         self.running = running;
+        if !self.leaving.is_empty() {
+            self.finish_exits();
+        }
     }
 
     /// True while an animation is in motion: the surface needs more frames.
@@ -922,6 +1099,10 @@ impl Tree {
             for node in self.nodes.values_mut() {
                 node.measured = None;
                 node.arrange_dirty = true;
+                // A new scale is not a content change: sizes jump to it.
+                for glide in node.fit_glide.iter_mut().flatten() {
+                    (glide.target, glide.shown) = (None, None);
+                }
                 if let Content::Text(text) = &mut node.content {
                     text.layout = None;
                 }
@@ -1080,9 +1261,11 @@ impl Tree {
     fn push_layout_children(&mut self, id: NodeId) {
         for i in 0..self.nodes.get(id).map_or(0, |n| n.children.len()) {
             let child = self.nodes[id].children[i];
-            if matches!(self.nodes[child].content, Content::Fragment) {
+            let node = &self.nodes[child];
+            if matches!(node.content, Content::Fragment) {
                 self.push_layout_children(child);
-            } else {
+            } else if !node.leaving {
+                // Leaving nodes keep their last frame and take no room.
                 self.scratch_ids.push(child);
             }
         }
@@ -1119,10 +1302,75 @@ impl Tree {
             let p = style.padding;
             (if scroll.x.is_some() { p.left + p.right } else { w }, if scroll.y.is_some() { p.top + p.bottom } else { h })
         };
+        let size = self.animated_size(id, size);
         if let Some(node) = self.nodes.get_mut(id) {
             node.measured = Some(size);
         }
         size
+    }
+
+    /// The size to lay `id` out with, given its freshly measured `content`
+    /// size: per axis, see [`Tree::glided`].
+    fn animated_size(&mut self, id: NodeId, (w, h): (f32, f32)) -> (f32, f32) {
+        (self.glided(id, 0, w), self.glided(id, 1, h))
+    }
+
+    /// The size to lay `id` out with on `axis` (0: x, 1: y), given its
+    /// content size there. Without a glide on that axis, the content size.
+    /// With one, the size shown on the way to it after a change: the glide
+    /// starts here and steps from the next frame ([`Tree::set_shown`]). The
+    /// first layout shows the size at once.
+    fn glided(&mut self, id: NodeId, axis: usize, content: f32) -> f32 {
+        let Some(node) = self.nodes.get_mut(id) else { return content };
+        let fit = [node.style.width, node.style.height][axis] == Length::Fit;
+        let ready = node.ready;
+        let Some(glide) = node.fit_glide[axis].as_mut() else { return content };
+        if !fit {
+            // A set size: content changes do not show. Back to `Fit`, the
+            // size jumps to the content once.
+            (glide.target, glide.shown) = (None, None);
+            return content;
+        }
+        if glide.target == Some(content) {
+            return glide.shown.unwrap_or(content);
+        }
+        glide.target = Some(content);
+        let Some(shown) = glide.shown.filter(|_| ready) else {
+            glide.shown = Some(content);
+            return content;
+        };
+        // On screen: never applies at once, so it cannot re-enter layout
+        // through `set_shown`.
+        let transition = Some(glide.transition);
+        if axis == 0 {
+            self.animate_to::<slot::ShownWidth>(id, content, transition);
+        } else {
+            self.animate_to::<slot::ShownHeight>(id, content, transition);
+        }
+        shown
+    }
+
+    /// One step of a `Fit` glide: lays `id` out at `size` on `axis`. Only
+    /// `id` and its ancestors are measured again; its children keep their
+    /// caches.
+    pub(crate) fn set_shown(&mut self, id: NodeId, axis: usize, size: f32) -> bool {
+        let was_clean = self.is_clean();
+        let Some(glide) = self.nodes.get_mut(id).and_then(|n| n.fit_glide[axis].as_mut()) else { return false };
+        if glide.shown == Some(size) {
+            return false;
+        }
+        glide.shown = Some(size);
+        self.mark_layout(id);
+        self.wake(was_clean);
+        true
+    }
+
+    /// Makes `id` glide to each new content size on `axis` (0: x, 1: y)
+    /// with `transition`, while that axis is `Fit`.
+    pub(crate) fn set_fit_glide(&mut self, id: NodeId, axis: usize, transition: Transition) {
+        if let Some(node) = self.nodes.get_mut(id) {
+            node.fit_glide[axis] = Some(FitGlide { transition, target: None, shown: None });
+        }
     }
 
     /// Pushes `id`'s layout children to `scratch_ids` and their layout
@@ -1262,7 +1510,7 @@ impl Tree {
 
     /// `clip`: the clipping ancestors' boxes, logical pixels.
     fn collect_input(&self, id: NodeId, clip: Option<Bounds>, out: &mut Vec<Rect>) {
-        let Some(node) = self.nodes.get(id) else { return };
+        let Some(node) = self.nodes.get(id).filter(|n| !n.leaving) else { return };
         let clips = node.paint.clip || node.scroll.any();
         let visible = clip.map_or(node.visual, |c| c.intersect(node.visual));
         if takes_input(node) {
@@ -1296,7 +1544,7 @@ impl Tree {
     }
 
     fn collect_keys(&self, id: NodeId, out: &mut Vec<KeyHandler>) {
-        let Some(node) = self.nodes.get(id) else { return };
+        let Some(node) = self.nodes.get(id).filter(|n| !n.leaving) else { return };
         if let Some(handler) = &node.handlers.on_key {
             out.push(Rc::clone(handler));
         }
@@ -1306,7 +1554,8 @@ impl Tree {
     }
 
     fn hit(&self, id: NodeId, x: f32, y: f32, path: &mut Vec<NodeId>) -> bool {
-        let Some(node) = self.nodes.get(id) else { return false };
+        // A leaving node is only a picture: input goes to what is under it.
+        let Some(node) = self.nodes.get(id).filter(|n| !n.leaving) else { return false };
         if !node.visual.contains(x, y) {
             return false;
         }
@@ -1360,7 +1609,7 @@ fn animation_ends<S: Slot>(node: &Node, target: S::T) -> Option<(Vec4, Vec4)> {
     Some((from, to))
 }
 
-fn apply<S: Slot>(tree: &mut Tree, id: NodeId, v: Vec4) -> bool {
+pub(crate) fn apply<S: Slot>(tree: &mut Tree, id: NodeId, v: Vec4) -> bool {
     S::set(tree, id, S::T::from_vec4(v))
 }
 
@@ -1794,4 +2043,7 @@ pub(crate) mod slot {
     layout_slot!(Height, 12, Length, |n| Some(n.style.height), |s, v| s.height = v);
     layout_slot!(Gap, 13, f32, |n| Some(n.style.gap), |s, v| s.gap = v.max(0.0));
     layout_slot!(Grow, 14, f32, |n| Some(n.style.grow), |s, v| s.grow = v.max(0.0));
+    // The size laid out with on a `Fit` axis, while it glides to new content.
+    slot!(ShownWidth, 15, PX, f32, |n| n.fit_glide[0].and_then(|g| g.shown), |tree, id, v| tree.set_shown(id, 0, v));
+    slot!(ShownHeight, 16, PX, f32, |n| n.fit_glide[1].and_then(|g| g.shown), |tree, id, v| tree.set_shown(id, 1, v));
 }

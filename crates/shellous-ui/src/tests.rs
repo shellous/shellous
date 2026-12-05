@@ -3,7 +3,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use shellous_reactive::{Signal, batch, effect, graph_stats, memo, signal};
+use shellous_reactive::{ReadSignal, Signal, batch, effect, graph_stats, memo, signal};
 use shellous_gfx::Quad;
 use shellous_types::{Rect, Rgba, Size};
 
@@ -589,6 +589,253 @@ fn layout_frames_do_not_allocate() {
 }
 
 // --- Animation --------------------------------------------------------------
+
+/// A padded panel sized to one child, `inner` px wide and `tall` px high,
+/// gliding when its width changes.
+fn growing_panel(inner: Signal<u32>) -> Element {
+    growing_panel_with_height(inner, signal(10))
+}
+
+fn growing_panel_with_height(inner: Signal<u32>, tall: Signal<u32>) -> Element {
+    zstack().align(Align::Start).child(
+        row()
+            .padding(5)
+            .background(RED)
+            .width(fit().animate(LINEAR_100))
+            .child(rect().size(inner, tall).background(BLUE)),
+    )
+}
+
+#[test]
+fn an_animated_fit_width_glides_to_a_new_content_size() {
+    let inner = signal(20u32);
+    let mut ui = Ui::new(growing_panel(inner));
+    let t0 = Instant::now();
+    let panel_width = |q: &[Quad]| q[0].rect[2];
+    assert_eq!(at(&mut ui, t0, 0, panel_width), 30.0, "the first size shows at once");
+    assert!(!ui.is_animating());
+
+    inner.set(60);
+    assert_eq!(at(&mut ui, t0, 0, panel_width), 30.0, "the glide starts from the old size");
+    assert!(ui.is_animating());
+    assert_eq!(at(&mut ui, t0, 0, panel_width), 30.0);
+    assert_eq!(at(&mut ui, t0, 50, panel_width), 50.0, "halfway");
+    assert_eq!(at(&mut ui, t0, 100, panel_width), 70.0, "the new size");
+    assert!(!ui.is_animating());
+
+    // The content keeps its own size the whole time: only the box glides.
+    let child_width = at(&mut ui, t0, 100, |q| q[1].rect[2]);
+    assert_eq!(child_width, 60.0);
+}
+
+#[test]
+fn a_fit_glide_step_relays_out_only_the_panel_and_its_ancestors() {
+    let inner = signal(20u32);
+    let mut ui = Ui::new(growing_panel(inner));
+    let t0 = Instant::now();
+    at(&mut ui, t0, 0, |_| ());
+    inner.set(60);
+    at(&mut ui, t0, 0, |_| ());
+    at(&mut ui, t0, 0, |_| ());
+
+    let before = ui.stats().measured;
+    at(&mut ui, t0, 50, |_| ());
+    // The root takes the surface's size and is never measured.
+    assert_eq!(ui.stats().measured - before, 1, "only the panel: its child keeps its cache");
+}
+
+#[test]
+fn only_the_animated_axis_glides() {
+    let (inner, tall) = (signal(20u32), signal(10u32));
+    let mut ui = Ui::new(growing_panel_with_height(inner, tall));
+    let t0 = Instant::now();
+    let panel_size = |q: &[Quad]| (q[0].rect[2], q[0].rect[3]);
+    at(&mut ui, t0, 0, |_| ());
+
+    batch(|| {
+        inner.set(60);
+        tall.set(30);
+    });
+    assert_eq!(at(&mut ui, t0, 0, panel_size), (30.0, 40.0), "the height jumps, the width starts its glide");
+    at(&mut ui, t0, 0, |_| ());
+    assert_eq!(at(&mut ui, t0, 50, panel_size), (50.0, 40.0));
+}
+
+#[test]
+fn a_set_width_ignores_content_changes_even_when_animated() {
+    let inner = signal(20u32);
+    let width = signal(Length::Px(40.0));
+    let mut ui = Ui::new(zstack().align(Align::Start).child(
+        row().width(animated(width, LINEAR_100)).background(RED).child(rect().size(inner, 10).background(BLUE)),
+    ));
+    let t0 = Instant::now();
+    at(&mut ui, t0, 0, |_| ());
+    inner.set(60);
+    at(&mut ui, t0, 0, |_| ());
+    assert!(!ui.is_animating(), "a pixel width does not follow its content");
+
+    // Back to `fit()`: the box jumps to the content once, then glides.
+    width.set(Length::Fit);
+    assert_eq!(at(&mut ui, t0, 0, |q| q[0].rect[2]), 60.0);
+    inner.set(80);
+    at(&mut ui, t0, 0, |_| ());
+    at(&mut ui, t0, 0, |_| ());
+    assert_eq!(at(&mut ui, t0, 50, |q| q[0].rect[2]), 70.0);
+}
+
+#[test]
+fn overflowing_children_stick_out_past_the_start_with_justify_end() {
+    let mut ui = Ui::new(
+        zstack().align(Align::Start).child(
+            row().width(50).justify(Justify::End).child(rect().size(80, 10).background(BLUE)),
+        ),
+    );
+    let quads = ui.paint(BAR, 1.0, |q, _, _| q.to_vec());
+    assert_eq!(quads[0].rect[0], -30.0, "its right edge stays on the box's right edge");
+}
+
+#[test]
+fn enter_starts_each_new_node_at_the_look_and_animates_to_its_own_values() {
+    let keys = signal(vec![1u32]);
+    let dot = |_| rect().size(10, 10).background(RED).opacity(0.8).enter(look().opacity(0.0), LINEAR_100);
+    let mut ui = Ui::new(row().child(each(keys, |k| *k, dot)));
+    let t0 = Instant::now();
+    let alphas = |q: &[Quad]| q.iter().map(|q| q.color[3]).collect::<Vec<_>>();
+    assert!(at(&mut ui, t0, 0, alphas).is_empty(), "starts transparent (drawing nothing), even on the first frame");
+    assert_eq!(at(&mut ui, t0, 50, alphas), [0.4], "halfway to its own opacity");
+    assert_eq!(at(&mut ui, t0, 100, alphas), [0.8]);
+    assert!(!ui.is_animating());
+
+    // A node added later fades in; the one already shown stays put.
+    keys.set(vec![1, 2]);
+    assert_eq!(at(&mut ui, t0, 100, alphas), [0.8]);
+    assert_eq!(at(&mut ui, t0, 150, alphas), [0.8, 0.4]);
+}
+
+#[test]
+fn enter_animates_every_prop_the_look_names() {
+    let mut ui = Ui::new(
+        zstack()
+            .align(Align::Start)
+            .child(rect().size(10, 10).background(RED).enter(look().translate_x(20).background(BLUE), LINEAR_100)),
+    );
+    let t0 = Instant::now();
+    let (x, color) = at(&mut ui, t0, 0, |q| (q[0].rect[0], q[0].color));
+    assert_eq!((x, color), (20.0, [0.0, 0.0, 1.0, 1.0]), "the first frame shows the look");
+    let (x, color) = at(&mut ui, t0, 50, |q| (q[0].rect[0], q[0].color));
+    assert_eq!((x, color), (10.0, [0.5, 0.0, 0.5, 1.0]));
+    assert_eq!(at(&mut ui, t0, 100, |q| q[0].rect[0]), 0.0);
+    assert!(!ui.is_animating());
+}
+
+/// A row of two items, `1` (20 px) and `2` (30 px), that fade out when
+/// removed; the bool says whether the left one was clicked.
+fn leaving_row(keys: Signal<Vec<u32>>, clicked: Rc<Cell<bool>>) -> Element {
+    let item = move |k: ReadSignal<u32>| {
+        let clicked = clicked.clone();
+        let width = if k.get_untracked() == 1 { 20 } else { 30 };
+        rect()
+            .size(width, 10)
+            .background(RED)
+            .on_click(move || clicked.set(true))
+            .exit(look().opacity(0.0), LINEAR_100)
+    };
+    zstack().align(Align::Start).child(row().child(each(keys, |k| *k, item)))
+}
+
+#[test]
+fn exit_keeps_a_removed_node_drawn_in_place_while_it_fades() {
+    let keys = signal(vec![1, 2]);
+    let mut ui = Ui::new(leaving_row(keys, Rc::default()));
+    let t0 = Instant::now();
+    let quads = |q: &[Quad]| q.iter().map(|q| (q.rect[0], q.rect[2], q.color[3])).collect::<Vec<_>>();
+    at(&mut ui, t0, 0, |_| ());
+
+    keys.set(vec![2]);
+    assert_eq!(
+        at(&mut ui, t0, 0, quads),
+        [(0.0, 20.0, 1.0), (0.0, 30.0, 1.0)],
+        "the right one takes the room at once; the left one stays drawn where it was"
+    );
+    assert_eq!(at(&mut ui, t0, 50, quads), [(0.0, 20.0, 0.5), (0.0, 30.0, 1.0)]);
+    assert!(ui.is_animating());
+    assert_eq!(at(&mut ui, t0, 100, quads), [(0.0, 30.0, 1.0)], "gone once faded");
+    assert!(!ui.is_animating());
+}
+
+#[test]
+fn a_leaving_node_takes_no_input() {
+    let keys = signal(vec![1]);
+    let clicked = Rc::new(Cell::new(false));
+    let mut ui = Ui::new(leaving_row(keys, clicked.clone()));
+    let t0 = Instant::now();
+    at(&mut ui, t0, 0, |_| ());
+
+    keys.set(vec![]);
+    at(&mut ui, t0, 0, |_| ());
+    ui.pointer_move(5.0, 5.0);
+    assert!(!ui.pointer_button(0x110, true));
+    assert!(!clicked.get());
+    assert_eq!(ui.input_region_changed(), Some(&[][..]), "nor any of the input region");
+}
+
+#[test]
+fn removing_the_parent_of_a_leaving_node_removes_it_at_once() {
+    let (shown, keys) = (signal(true), signal(vec![1, 2]));
+    let mut ui = Ui::new(row().child(show(shown, move || leaving_row(keys, Rc::default()))));
+    let t0 = Instant::now();
+    at(&mut ui, t0, 0, |_| ());
+    keys.set(vec![2]);
+    at(&mut ui, t0, 0, |_| ());
+
+    shown.set(false);
+    assert!(at(&mut ui, t0, 10, |q| q.is_empty()));
+    assert!(!ui.is_animating());
+}
+
+#[test]
+fn a_keyed_swap_cross_fades_the_old_and_new_value() {
+    let value = signal(Some(20u32));
+    let view = |w: u32| {
+        rect()
+            .size(w, 10)
+            .background(RED)
+            .enter(look().opacity(0.0), LINEAR_100)
+            .exit(look().opacity(0.0), LINEAR_100)
+    };
+    let mut ui = Ui::new(zstack().align(Align::Start).child(row().child(keyed(value, view))));
+    let t0 = Instant::now();
+    at(&mut ui, t0, 0, |_| ());
+    at(&mut ui, t0, 100, |_| ());
+
+    value.set(Some(40));
+    at(&mut ui, t0, 100, |_| ());
+    let mid = at(&mut ui, t0, 150, |q| q.iter().map(|q| (q.rect[2], q.color[3])).collect::<Vec<_>>());
+    assert_eq!(mid, [(20.0, 0.5), (40.0, 0.5)], "old fading out under the new fading in");
+    assert_eq!(at(&mut ui, t0, 200, |q| q.iter().map(|q| (q.rect[2], q.color[3])).collect::<Vec<_>>()), [(40.0, 1.0)]);
+}
+
+#[test]
+fn keyed_rebuilds_its_view_for_each_new_value_and_shows_nothing_for_none() {
+    let value = signal(Some(10u32));
+    let builds = Rc::new(Cell::new(0));
+    let counted = builds.clone();
+    let view = move |w: u32| {
+        counted.set(counted.get() + 1);
+        rect().size(w, 10).background(RED)
+    };
+    let mut ui = Ui::new(row().child(keyed(value, view)));
+    let widths = |ui: &mut Ui| ui.paint(BAR, 1.0, |q, _, _| q.iter().map(|q| q.rect[2]).collect::<Vec<_>>());
+    assert_eq!(widths(&mut ui), [10.0]);
+
+    value.set(Some(20));
+    assert_eq!(widths(&mut ui), [20.0]);
+    value.set(Some(20));
+    assert_eq!(builds.get(), 2, "the same value keeps its view");
+
+    value.set(None);
+    assert!(widths(&mut ui).is_empty());
+}
 
 #[test]
 fn initial_value_does_not_animate() {
@@ -1193,6 +1440,38 @@ fn a_selected_node_is_scrolled_into_view() {
 }
 
 #[test]
+fn a_fresh_list_starts_at_its_selection_without_passing_the_rows_above() {
+    // Rows that were ever near the visible area: what a thumbnail grid
+    // would load.
+    let seen: Rc<RefCell<Vec<usize>>> = Rc::default();
+    let offset = signal(0.0f32);
+    let rows = {
+        let seen = Rc::clone(&seen);
+        (0..10).map(move |i| {
+            let seen = Rc::clone(&seen);
+            rect()
+                .height(20)
+                .background(RED)
+                .scroll_into_view(i == 8)
+                .on_visible(move |v| if v.near { seen.borrow_mut().push(i) })
+        })
+    };
+    let mut ui = Ui::new(column().height(fill()).scroll_y(offset).children(rows));
+
+    let quads = ui.paint(BAR, 1.0, |q, _, _| q.to_vec());
+    assert!(!ui.is_animating(), "no glide on the first frame");
+    let row8 = quads.iter().find(|q| q.rect[1] + q.rect[3] == 32.0 && q.rect[1] > 0.0);
+    assert!(row8.is_some(), "row 8 drawn at the bottom by the very first frame");
+    settled(&mut ui, BAR);
+    assert_eq!(offset.get(), 8.0 * 20.0 + 20.0 - 32.0);
+
+    let mut seen = seen.borrow().clone();
+    seen.sort_unstable();
+    seen.dedup();
+    assert_eq!(seen, [6, 7, 8, 9], "only rows around the selection were ever near");
+}
+
+#[test]
 fn touchpad_scrolls_follow_the_fingers_and_wheel_notches_glide() {
     let offset = signal(0.0f32);
     let mut ui = Ui::new(list(offset, signal(99)));
@@ -1315,3 +1594,5 @@ fn fingers_that_rest_before_lifting_do_not_fling() {
     assert_eq!(offset.get(), 30.0);
     assert!(!ui.scroll_end(210), "and only once");
 }
+
+mod perf;

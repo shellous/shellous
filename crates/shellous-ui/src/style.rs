@@ -26,6 +26,12 @@ pub fn fill() -> Length {
     Length::Fill(1.0)
 }
 
+/// `fit()`: sized to content (the default). Animate it to glide to each
+/// new content size: `.width(fit().animate(motion::NORMAL))`.
+pub fn fit() -> Length {
+    Length::Fit
+}
+
 /// Cross-axis alignment of children. In a [`zstack`](crate::zstack), alignment on both axes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Align {

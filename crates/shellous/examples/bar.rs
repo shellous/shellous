@@ -30,15 +30,15 @@ use chrono::{Local, Timelike};
 use shellous::calloop::timer::{TimeoutAction, Timer};
 use shellous::{
     Align, Animate, App, Battery, BatteryService, BatteryStatus, Compositor, CompositorService, Corner, Corners,
-    Element, Font, Layer, LayerAnchor, LayerConfig, Memo, OutputInfo, ReadSignal, Rgba, Signal, Size, View, Workspace, WorkspaceId,
-    animated, column, each, fillet, memo, motion, pct, rect, row, set_default_font, show, signal, text, zstack,
+    Element, Font, Justify, Layer, LayerAnchor, LayerConfig, Memo, OutputInfo, ReadSignal, Rgba, Signal, Size, View, Workspace, WorkspaceId,
+    animated, column, each, fillet, fit, keyed, look, memo, motion, pct, rect, row, set_default_font, show, signal, text, zstack,
 };
 
 const BAR_HEIGHT: u32 = 32;
 /// Panel corner radius, and the size of the fillets joining panels to the
 /// screen edge.
 const R: f32 = 14.0;
-/// Longer window titles are cut, so the bar's layout stays put.
+/// Longer window titles are cut.
 const TITLE_CHARS: usize = 80;
 const BASE: Rgba = Rgba::hex(0x1e1e2eff);
 const SURFACE: Rgba = Rgba::hex(0x45475aff);
@@ -85,6 +85,7 @@ fn bar(
                 .child(fillet(Corner::TopLeft, R).background(BASE)),
         )
         .child(
+            // Centered panel in the top middle of the screen
             row()
                 .align(Align::Start)
                 .align_self((Align::Center, Align::Start))
@@ -93,7 +94,7 @@ fn bar(
                 .child(fillet(Corner::TopLeft, R).background(BASE)),
         )
         .child(
-            // Mirrors the left panel.
+            // Does the same as the left panel but is flush with the right edge.
             column()
                 .align(Align::End)
                 .align_self((Align::End, Align::Start))
@@ -102,7 +103,13 @@ fn bar(
                         .align(Align::Start)
                         .child(fillet(Corner::TopRight, R).background(BASE))
                         .child(
+                            // Glides when the window title changes length,
+                            // growing leftward: while narrower than the new
+                            // title, the title is cut on the left.
                             panel(Corners::bottom_left(R))
+                                .width(fit().animate(motion::NORMAL))
+                                .justify(Justify::End)
+                                .clip()
                                 .children(wm.map(title))
                                 .children(power.map(battery)),
                         ),
@@ -196,20 +203,27 @@ fn workspace(ws: ReadSignal<Workspace>, active: Memo<Option<WorkspaceId>>, wm: C
         .child(show(fullscreen, || rect().size(6, 6).radius(3).background(RED)))
 }
 
-/// The focused window's title.
+/// The focused window's title. A new title cross-fades with the old one
+/// while the panel glides to its width; no window, no title (and no gap).
 fn title(wm: Compositor) -> impl View {
     let window = wm.active_window();
-    let title = move || {
-        window.with(|w| match w {
-            Some(w) if w.title.chars().count() > TITLE_CHARS => {
-                let cut: String = w.title.chars().take(TITLE_CHARS - 1).collect();
-                format!("{cut}…")
-            }
-            Some(w) => w.title.clone(),
-            None => String::new(),
-        })
-    };
-    text(title).font_size(12).color(SUBTEXT)
+    let title = memo(move || window.with(|w| w.as_ref().map(|w| shorten(&w.title)).filter(|t| !t.is_empty())));
+    keyed(title, |title| {
+        text(title)
+            .font_size(12)
+            .color(SUBTEXT)
+            .enter(look().opacity(0.0), motion::SLOW)
+            .exit(look().opacity(0.0), motion::FAST)
+    })
+}
+
+/// `title`, cut to `TITLE_CHARS` so the bar's layout stays put.
+fn shorten(title: &str) -> String {
+    if title.chars().count() <= TITLE_CHARS {
+        return title.to_owned();
+    }
+    let cut: String = title.chars().take(TITLE_CHARS - 1).collect();
+    format!("{cut}…")
 }
 
 /// `HH:MM` now, and the time until the next minute starts.

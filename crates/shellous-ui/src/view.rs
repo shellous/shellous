@@ -17,7 +17,7 @@ use shellous_types::{Corner, KeyEvent, Rgba};
 
 use crate::bind::{Bind, Convert, IntoBind, Source};
 use crate::style::{Align, AlignSelf, Corners, Direction, Insets, Justify, LayoutStyle, Length};
-use crate::anim::{Spring, Transition};
+use crate::anim::{Look, Spring, Transition};
 use crate::tree::{Content, Handlers, ImageContent, NodeId, ScrollEvent, Slot, Text, Tree, Visible, slot};
 
 /// Something that can be built into nodes.
@@ -155,6 +155,8 @@ struct Props {
     scroll_x: Option<Signal<f32>>,
     scroll_y: Option<Signal<f32>>,
     reveal: Option<Bind<bool>>,
+    enter: Option<(Look, Transition)>,
+    exit: Option<(Look, Transition)>,
 }
 
 /// A node: a box that lays out children, paints a background and border
@@ -312,7 +314,23 @@ impl Element {
 
     setter!(
         /// Width: pixels, [`pct`](crate::pct), [`fill`](crate::fill) or
-        /// [`Length::Fit`] (default). Pixel widths can animate.
+        /// [`fit`](crate::fit) (the default). Animated pixel widths glide
+        /// from one length to the next, re-laying out the children on the
+        /// way. An animated `fit()` glides the box to each new content width
+        /// (a new text, a child added or removed) while the children keep
+        /// their own size; `pct` and `fill` jump.
+        ///
+        /// While the box is narrower than its content, the content sticks
+        /// out: add [`clip`](Element::clip) to cut it, and choose the side it
+        /// sticks out on with [`justify`](Element::justify) (`End`: past the
+        /// start). For a panel on the right edge whose text grows leftward:
+        ///
+        /// ```
+        /// # use shellous_reactive::signal;
+        /// # use shellous_ui::{Animate, Justify, fit, motion, row, text};
+        /// let title = signal(String::from("editor"));
+        /// let panel = row().width(fit().animate(motion::NORMAL)).justify(Justify::End).clip().child(text(title));
+        /// ```
         width: Length
     );
     setter!(
@@ -557,6 +575,41 @@ impl Element {
         self
     }
 
+    // Arriving and leaving.
+
+    /// Arrives from `look` when it first appears: its first frame shows the
+    /// look, then it animates to its own values with `transition`. With
+    /// [`show`], [`each`] or [`keyed`], each new branch, item or value
+    /// arrives this way; on the node they build (the outermost element).
+    ///
+    /// ```
+    /// # use shellous_ui::{look, motion, text};
+    /// let label = text("saved").enter(look().opacity(0.0).translate_y(-4.0), motion::NORMAL);
+    /// ```
+    pub fn enter(mut self, look: Look, transition: impl Into<Transition>) -> Self {
+        self.props.enter = Some((look, transition.into()));
+        self
+    }
+
+    /// Leaves to `look` when removed by [`show`], [`each`] or [`keyed`]:
+    /// it animates there with `transition`, then goes away. While leaving it
+    /// takes no input and no room (its siblings move at once) and stays drawn
+    /// where it was. With [`Element::enter`] on a [`keyed`] text, a new text
+    /// cross-fades with the old:
+    ///
+    /// ```
+    /// # use shellous_reactive::signal;
+    /// # use shellous_ui::{keyed, look, motion, row, text};
+    /// let title = signal(Some(String::from("editor")));
+    /// let panel = row().child(keyed(title, |t| {
+    ///     text(t).enter(look().opacity(0.0), motion::NORMAL).exit(look().opacity(0.0), motion::FAST)
+    /// }));
+    /// ```
+    pub fn exit(mut self, look: Look, transition: impl Into<Transition>) -> Self {
+        self.props.exit = Some((look, transition.into()));
+        self
+    }
+
     // Children.
 
     pub fn child(mut self, view: impl View) -> Self {
@@ -607,7 +660,17 @@ impl View for Element {
             scroll_x,
             scroll_y,
             reveal,
+            enter,
+            exit,
         } = *props;
+
+        // An animated width or height also glides a `Fit` box to each new
+        // content size (`Fit` itself has no number to interpolate).
+        for (axis, bind) in [&width, &height].into_iter().enumerate() {
+            if let Some(transition) = bind.as_ref().and_then(|b| b.transition) {
+                cx.with_tree(|t| t.set_fit_glide(id, axis, transition));
+            }
+        }
 
         macro_rules! animatable {
             ($($value:ident => $slot:ty),* $(,)?) => {$(
@@ -681,6 +744,13 @@ impl View for Element {
         if let Some(bind) = reveal {
             cx.bind_plain(id, bind, Tree::set_reveal);
         }
+        // After the bindings, so arriving ends at their values.
+        if let Some((look, transition)) = enter {
+            cx.with_tree(|t| t.enter(id, &look, transition));
+        }
+        if let Some((look, transition)) = exit {
+            cx.with_tree(|t| t.set_exit(id, look, transition));
+        }
 
         if !children.is_empty() {
             let ids: Vec<NodeId> = children.into_iter().map(|c| c.build_boxed(cx)).collect();
@@ -711,8 +781,9 @@ impl View for Dynamic {
 
 /// Builds a dynamic view's contents into its fragment node.
 type Setup = Box<dyn FnOnce(&BuildCx, NodeId)>;
-/// The active branch of a `show`/`either`: its condition and what it built.
-type SwitchState = Rc<RefCell<Option<(bool, Option<Mounted>)>>>;
+/// What a `show`/`either`/`keyed` shows: the value it was built for, and
+/// what it built for it.
+type SwitchState<T> = Rc<RefCell<Option<(T, Option<Mounted>)>>>;
 /// The items of an `each`, in order, by key.
 type Items<K, T> = Rc<RefCell<Vec<(K, Item<T>)>>>;
 
@@ -745,7 +816,7 @@ impl Mounted {
 /// Shows `view` while `when` is true. The view is built when `when` turns
 /// true and disposed, with everything it created, when it turns false.
 pub fn show<M, V: View>(when: impl IntoBind<bool, M>, view: impl Fn() -> V + 'static) -> Dynamic {
-    switch(when.into_bind(), |on| on, move |_| view())
+    switch(when.into_bind(), |on| *on, move |_| view())
 }
 
 /// Shows `then` while `when` is true and `otherwise` while it is false.
@@ -770,34 +841,52 @@ pub fn either<M, A: View, B: View>(
     switch(when.into_bind(), |_| true, move |on| if on { Branch::Then(then()) } else { Branch::Otherwise(otherwise()) })
 }
 
-/// Rebuilds the fragment's single child when the condition flips. `build`
-/// runs inside the branch's own scope, so whatever it creates is disposed
-/// with the branch.
-fn switch<V: View>(
-    when: Bind<bool>,
-    exists: impl Fn(bool) -> bool + 'static,
-    build: impl Fn(bool) -> V + 'static,
+/// Shows `view(value)` while `value` is `Some`, and builds it again (in a
+/// new scope, disposing the old one) each time the value changes. Nothing
+/// while `None`. With [`Element::enter`], each new value arrives animated:
+///
+/// ```
+/// # use shellous_reactive::signal;
+/// # use shellous_ui::{keyed, look, motion, row, text};
+/// let title = signal(Some(String::from("editor")));
+/// let panel = row().child(keyed(title, |t| text(t).enter(look().opacity(0.0), motion::NORMAL)));
+/// ```
+pub fn keyed<T, M, V>(value: impl IntoBind<Option<T>, M>, view: impl Fn(T) -> V + 'static) -> Dynamic
+where
+    T: Clone + PartialEq + 'static,
+    V: View,
+{
+    switch(value.into_bind(), Option::is_some, move |v: Option<T>| view(v.expect("built only while Some")))
+}
+
+/// Rebuilds the fragment's single child when `value` changes, if `exists`
+/// says there is one for the new value. `build` runs inside the child's
+/// own scope, so whatever it creates is disposed with it.
+fn switch<T: Clone + PartialEq + 'static, V: View>(
+    value: Bind<T>,
+    exists: impl Fn(&T) -> bool + 'static,
+    build: impl Fn(T) -> V + 'static,
 ) -> Dynamic {
     Dynamic {
         setup: Box::new(move |cx, fragment| {
             let (_, scope) = create_root(|| ());
-            let current: SwitchState = Rc::default();
+            let current: SwitchState<T> = Rc::default();
             let cx_inner = cx.clone();
-            cx.bind_raw(when.source, move |on: bool| {
+            cx.bind_raw(value.source, move |value: T| {
                 let mut current = current.borrow_mut();
-                if current.as_ref().is_some_and(|(was, _)| *was == on) {
+                if current.as_ref().is_some_and(|(was, _)| *was == value) {
                     return;
                 }
                 if let Some((_, Some(old))) = current.take() {
                     old.dispose(&cx_inner);
                 }
-                let mounted = exists(on).then(|| Mounted::build(&cx_inner, scope, || build(on)));
+                let mounted = exists(&value).then(|| Mounted::build(&cx_inner, scope, || build(value.clone())));
                 let children: &[NodeId] = match &mounted {
                     Some(m) => std::slice::from_ref(&m.node),
                     None => &[],
                 };
                 cx_inner.with_tree(|t| t.set_children(fragment, children));
-                *current = Some((on, mounted));
+                *current = Some((value, mounted));
             });
         }),
     }

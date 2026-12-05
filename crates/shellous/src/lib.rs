@@ -70,9 +70,9 @@ pub use shellous_reactive::{
     untrack,
 };
 pub use shellous_ui::{
-    Align, AlignSelf, Animate, Animated, Corner, Corners, Damage, Dynamic, Easing, Element, Font, FontError, Insets,
-    IntoBind, Justify, Length, ScrollEvent, Spring, Transition, Ui, View, Visible, animated, column, each, either, fill,
-    fillet, image, motion, pct, rect, row, set_default_font, show, spacer, text, zstack,
+    Align, AlignSelf, Animate, Animated, Corner, Corners, Damage, Dynamic, Easing, Element, Font, FontError, Insets, Look,
+    IntoBind, Justify, Length, ScrollEvent, Spring, Transition, Ui, View, Visible, animated, column, each, either, fill, fit,
+    fillet, image, keyed, look, motion, pct, rect, row, set_default_font, show, spacer, text, zstack,
 };
 pub use shellous_wayland::{
     IntoSurfaceConfig, KeyEvent, KeyState, KeyboardInteractivity, Keysym, Layer, LayerAnchor, LayerConfig,
