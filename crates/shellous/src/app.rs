@@ -947,7 +947,7 @@ impl<D: 'static> App<D> {
     ///   running shell that offers it (`-i <app-id>` picks one shell), and
     ///   `shellous msg volume up` passes `["up"]`. Bind a key to run it:
     ///   ```text
-    ///   Hyprland   bind = SUPER, W, exec, shellous msg wallpapers
+    ///   Hyprland   hl.bind("SUPER + W", hl.dsp.exec_cmd("shellous msg wallpapers"))
     ///   Sway       bindsym $mod+w exec shellous msg wallpapers
     ///   niri       Mod+W { spawn "shellous" "msg" "wallpapers"; }
     ///   ```
@@ -957,7 +957,7 @@ impl<D: 'static> App<D> {
     ///   `hyprland` feature), each action is also one, `<app-id>:<action>`,
     ///   described by `description`. No process is started per press:
     ///   ```text
-    ///   Hyprland   bind = SUPER, W, global, wallpaper:wallpapers
+    ///   Hyprland   hl.bind("SUPER + W", hl.dsp.global("wallpaper:wallpapers"))
     ///   ```
     ///   Pressing runs `f` with no arguments; releasing does nothing.
     ///

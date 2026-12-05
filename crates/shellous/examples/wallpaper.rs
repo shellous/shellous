@@ -6,8 +6,7 @@
 //! and never watches global input):
 //!
 //! ```text
-//! Hyprland   bind = SUPER, W, global, wallpaper:wallpapers
-//!            (Lua: hl.bind("SUPER + W", hl.dsp.global("wallpaper:wallpapers")))
+//! Hyprland   hl.bind("SUPER + W", hl.dsp.global("wallpaper:wallpapers"))
 //! any        bind the key to run `shellous msg wallpapers`
 //! ```
 //!

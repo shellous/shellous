@@ -1,0 +1,47 @@
+# Rebuilds shellous.github.io after a release, so the docs, example sources
+# and version numbers there follow the new version on crates.io.
+#
+# Release routine: `cargo publish` the crates, then push a tag `vX.Y.Z`.
+#
+# One-time setup: a fine-grained personal access token with access to the
+# shellous/shellous.github.io repository and "Contents: Read and write",
+# stored in this repository as the Actions secret SITE_DISPATCH_TOKEN.
+
+name: Notify the website
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      # The site documents the latest release on crates.io, so wait until the
+      # tagged version is there (the tag may be pushed before `cargo publish`
+      # finishes). Manual runs skip the wait.
+      - name: Wait for the release on crates.io
+        if: github.event_name == 'push'
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          version="${VERSION#v}"
+          for _ in $(seq 40); do
+            latest=$(curl -fsS -A 'shellous-release-notify' https://crates.io/api/v1/crates/shellous | jq -r .crate.max_stable_version)
+            if [ "$latest" = "$version" ]; then
+              echo "shellous $version is on crates.io"
+              exit 0
+            fi
+            echo "crates.io has shellous $latest, waiting for $version"
+            sleep 15
+          done
+          echo "::error::shellous $version did not appear on crates.io within 10 minutes"
+          exit 1
+
+      - name: Rebuild the website
+        env:
+          GH_TOKEN: ${{ secrets.SITE_DISPATCH_TOKEN }}
+        run: gh api repos/shellous/shellous.github.io/dispatches -f event_type=shellous-released

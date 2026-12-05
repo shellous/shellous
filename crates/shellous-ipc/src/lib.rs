@@ -6,8 +6,7 @@
 //! them in their compositor's own config, which works on every compositor:
 //!
 //! ```text
-//! # Hyprland (hyprland.conf)       bind = SUPER, W, exec, shellous msg wallpapers
-//! # Hyprland (Lua config)          hl.bind("SUPER + W", hl.dsp.exec_cmd("shellous msg wallpapers"))
+//! # Hyprland                       hl.bind("SUPER + W", hl.dsp.exec_cmd("shellous msg wallpapers"))
 //! # Sway, river                    bindsym $mod+w exec shellous msg wallpapers
 //! # niri                           Mod+W { spawn "shellous" "msg" "wallpapers"; }
 //! ```

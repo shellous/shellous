@@ -67,7 +67,7 @@ usage: shellous msg [-i <app-id>] <action> [<arg>...]
            Lists the running shells and their actions.
 
 Bind a key to an action in your compositor's config, e.g.
-  Hyprland:   bind = SUPER, W, exec, shellous msg wallpapers
+  Hyprland:   hl.bind(\"SUPER + W\", hl.dsp.exec_cmd(\"shellous msg wallpapers\"))
   Sway:       bindsym $mod+w exec shellous msg wallpapers
   niri:       Mod+W { spawn \"shellous\" \"msg\" \"wallpapers\"; }";
 
