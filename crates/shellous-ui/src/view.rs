@@ -290,6 +290,10 @@ pub fn text<M>(content: impl IntoBind<String, M>) -> Element {
 /// let wallpaper = signal(Image::open("wall.jpg").ok());
 /// let view = image(wallpaper).size(320, 180).radius(12);
 /// ```
+///
+/// [`Image::open`] decodes right away, on the calling thread. To show a
+/// file without making the UI wait, `shellous::image_file` reads and
+/// decodes it in the background, at the size it is shown.
 pub fn image<M>(src: impl IntoBind<Option<Image>, M>) -> Element {
     let mut element = element(Direction::Column);
     element.leaf = Leaf::Image;
@@ -686,9 +690,13 @@ impl Element {
     }
 
     /// Called with where this node is relative to what can be seen: whether
-    /// it is on screen or near it (inside a scrolling or clipping box, or on
-    /// the surface), and its size in buffer pixels. Called after the frame
-    /// that changed either, and once after the first frame.
+    /// it is near (inside a scrolling or clipping box, or on the surface) and
+    /// whether it is on screen, and its size in buffer pixels. Called after
+    /// the frame that changed any of these, and once after the first frame.
+    ///
+    /// Each call adds a handler; all of them are called, in the order they
+    /// were added. So watching a view that already watches itself (such as
+    /// `shellous::image_file`) leaves what it does alone.
     ///
     /// For loading things only while they could be seen, at the size they
     /// are shown at:
@@ -698,12 +706,22 @@ impl Element {
     /// # use shellous_types::Size;
     /// # use shellous_ui::image;
     /// let wanted = signal(None::<Size>);
-    /// let thumb = image(None).size(224, 126).on_visible(move |v| wanted.set(v.near.then_some(v.size)));
+    /// // `set_if_changed`: a call for a field this ignores (`on_screen`)
+    /// // leaves `wanted`, and whatever follows it, alone.
+    /// let thumb = image(None).size(224, 126).on_visible(move |v| {
+    ///     wanted.set_if_changed(v.near.then_some(v.size));
+    /// });
     /// // A worker decodes the file at `wanted` while it is `Some`, and the
     /// // image is dropped (freeing it) when it turns `None`.
     /// ```
     pub fn on_visible(mut self, f: impl Fn(Visible) + 'static) -> Self {
-        self.handlers.on_visible = Some(Rc::new(f));
+        self.handlers.on_visible = Some(match self.handlers.on_visible.take() {
+            Some(first) => Rc::new(move |v| {
+                first(v);
+                f(v);
+            }),
+            None => Rc::new(f),
+        });
         self
     }
 

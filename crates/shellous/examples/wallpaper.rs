@@ -22,15 +22,15 @@
 //!
 //! Memory: each monitor decodes its wallpaper at its own resolution, so a
 //! 4K file on a 1080p screen costs 8 MB, not 33 MB, and nothing stays in RAM
-//! once it is uploaded. The picker exists only while open (`surface_when`),
-//! and it decodes only the thumbnails on screen or near it (`on_visible`),
-//! at the size they are shown; scrolled far away, they are freed. Decoding
-//! runs on worker threads (`resource`), so nothing waits for it.
+//! once it is uploaded. The picker exists only while open (`surface_when`).
+//! Every image is an `image_file`: read and decoded on worker threads, so
+//! nothing waits for it, at the size it is shown, and only while on screen
+//! or near it, so the grid decodes the thumbnails around the visible rows
+//! (on-screen ones first) and frees those scrolled far away.
 
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::Instant;
 
 use shellous::prelude::*;
 
@@ -112,24 +112,11 @@ fn step(current: Signal<Option<PathBuf>>, by: isize) {
 }
 
 /// One monitor's wallpaper: the current file, decoded to cover the monitor
-/// on a worker thread. The previous one stays up until the next is ready.
+/// (scale and rotation included). The previous one stays up until the next
+/// is ready.
 fn wallpaper(_output: ReadSignal<OutputInfo>, current: Signal<Option<PathBuf>>) -> impl View {
-    // The surface's size in buffer pixels, as reported once it is laid out:
-    // scale and rotation (a portrait monitor) included.
-    let size = signal(None::<Size>);
-    let job = move || Some((current.get()?, size.get()?));
-    let picture = resource(job, |job| {
-        let (path, size) = job?;
-        let start = Instant::now();
-        Image::open_scaled(&path, size, Fit::Cover)
-            .inspect(|image| tracing::info!(?path, size = ?image.size(), took = ?start.elapsed(), "decoded"))
-            .inspect_err(|error| tracing::warn!(?path, %error, "cannot decode"))
-            .ok()
-    });
     // Black until the first image is ready; also makes the surface opaque.
-    image(move || picture.get().flatten())
-        .background(Rgba::BLACK)
-        .on_visible(move |v: Visible| size.set(Some(v.size)))
+    image_file(current).background(Rgba::BLACK)
 }
 
 /// The picker panel: a header with the selection's name and a scrolling
@@ -228,20 +215,8 @@ fn cell(
     current: Signal<Option<PathBuf>>,
     open: Signal<bool>,
 ) -> impl View {
-    // The buffer-pixel size to decode at, while near the visible rows.
-    let wanted = signal(None::<Size>);
-    let thumb = {
-        let path = path.clone();
-        resource(
-            move || wanted.get().map(|size| (path.clone(), size)),
-            |job| {
-                let (path, size) = job?;
-                Image::open_scaled(&path, size, Fit::Cover)
-                    .inspect_err(|error| tracing::warn!(?path, %error, "cannot decode thumbnail"))
-                    .ok()
-            },
-        )
-    };
+    // Decoded at the size it is shown, only while near the visible rows.
+    let thumb = image_file(Some(path.clone()));
     let hovered = signal(false);
     let is_selected = memo(move || selected.get() == index);
     let in_use = {
@@ -259,14 +234,13 @@ fn cell(
         .size(CELL.0, CELL.1)
         .align(Align::Start)
         .on_hover(move |h| hovered.set(h))
-        .on_visible(move |v: Visible| wanted.set(v.near.then_some(v.size)))
         .on_click(move || {
             apply(current, &path);
             open.set(false);
         })
         .scroll_into_view(is_selected)
         .child(
-            image(move || thumb.get().flatten())
+            thumb
                 .size(CELL.0, CELL.1)
                 .radius(10)
                 // Shown while the thumbnail decodes.

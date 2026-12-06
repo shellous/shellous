@@ -594,10 +594,11 @@ dependencies = [
 
 [[package]]
 name = "shellous"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "calloop",
  "chrono",
+ "image",
  "libc",
  "shellous-battery",
  "shellous-compositor",
@@ -706,7 +707,7 @@ dependencies = [
 
 [[package]]
 name = "shellous-ui"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "rustc-hash",
  "shellous-gfx",

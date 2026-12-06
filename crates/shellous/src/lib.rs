@@ -41,6 +41,7 @@
 mod action;
 mod app;
 mod error;
+mod image_file;
 #[cfg(feature = "logging")]
 pub mod logging;
 mod repaint;
@@ -48,7 +49,8 @@ pub mod task;
 
 pub use app::{App, Frame, Shell};
 pub use error::{BoxError, Error};
-pub use task::{Task, resource, spawn_blocking};
+pub use image_file::image_file;
+pub use task::{Priority, Task, resource, resource_with, spawn_blocking, spawn_io};
 
 pub use calloop;
 #[cfg(feature = "battery")]
@@ -101,11 +103,11 @@ pub mod prelude {
     pub use crate::{
         Align, AlignSelf, Animate, Animated, App, Corner, Corners, Easing, Element, Fit, Font,
         Image, Insets, IntoBind, Justify, KeyEvent, KeyState, KeyboardInteractivity, Keysym, Layer,
-        LayerAnchor, LayerConfig, Length, Look, Margin, Memo, Modifiers, OutputInfo, ReadSignal,
-        Rgba, Scroll, ScrollEvent, ScrollHandle, Signal, Size, Spring, Task, ToplevelConfig,
-        Transition, View, Visible, animated, batch, column, each, effect, either, fill, fillet,
-        fit, image, keyed, look, memo, motion, on_cleanup, pct, rect, resource, row, scroll_x,
-        scroll_xy, scroll_y, set_default_font, show, signal, spacer, spawn_blocking, text, untrack,
-        zstack,
+        LayerAnchor, LayerConfig, Length, Look, Margin, Memo, Modifiers, OutputInfo, Priority,
+        ReadSignal, Rgba, Scroll, ScrollEvent, ScrollHandle, Signal, Size, Spring, Task,
+        ToplevelConfig, Transition, View, Visible, animated, batch, column, each, effect, either,
+        fill, fillet, fit, image, image_file, keyed, look, memo, motion, on_cleanup, pct, rect,
+        resource, resource_with, row, scroll_x, scroll_xy, scroll_y, set_default_font, show,
+        signal, spacer, spawn_blocking, spawn_io, text, untrack, zstack,
     };
 }

@@ -147,6 +147,10 @@ pub struct Visible {
     /// past twice that size, so scrolling back and forth near the edge does
     /// not flip it.
     pub near: bool,
+    /// At least partly inside the visible area and the surface (implies
+    /// `near`). Lets a loader put what can be seen ahead of what is only
+    /// close to it.
+    pub on_screen: bool,
     /// The node's size in buffer pixels (its layout size times the surface
     /// scale): the size to decode an image at to show it sharply.
     pub size: Size,
@@ -177,8 +181,23 @@ fn note_visibility(
     let within = |m: f32| gap_x <= aw * m && gap_y <= ah * m;
     let was_near = node.visible.is_some_and(|v| v.near);
     let near = if was_near { within(NEAR_LEAVE) } else { within(NEAR_ENTER) };
+    // What can actually be seen: the area, within the surface. Nested clips
+    // can leave it empty (a scroller scrolled out of its clipping parent),
+    // and then nothing in it is on screen.
+    let shown = [
+        area[0].max(0.0),
+        area[1].max(0.0),
+        area[2].min(viewport_px.width as f32),
+        area[3].min(viewport_px.height as f32),
+    ];
+    let on_screen = shown[0] < shown[2]
+        && shown[1] < shown[3]
+        && x0 < shown[2]
+        && x1 > shown[0]
+        && y0 < shown[3]
+        && y1 > shown[1];
     let size = Size::new((v.w * scale).round() as u32, (v.h * scale).round() as u32);
-    let visible = Some(Visible { near, size });
+    let visible = Some(Visible { near, on_screen, size });
     if node.visible != visible {
         node.visible = visible;
         changes.push(id);
