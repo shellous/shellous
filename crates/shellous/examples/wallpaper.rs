@@ -32,11 +32,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Instant;
 
-use shellous::{
-    Align, Animate, App, Fit, Font, Image, KeyEvent, KeyboardInteractivity, Keysym, Layer,
-    LayerAnchor, LayerConfig, OutputInfo, ReadSignal, Rgba, Signal, Size, View, Visible, column,
-    fill, image, memo, rect, resource, row, set_default_font, show, signal, spacer, text, zstack,
-};
+use shellous::prelude::*;
 
 static FONT: &[u8] =
     include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/assets/VioletSans-Regular.otf"));
@@ -145,7 +141,6 @@ fn picker(current: Signal<Option<PathBuf>>, open: Signal<bool>) -> impl View {
     let start =
         current.with_untracked(|c| c.as_ref().and_then(|c| files.iter().position(|f| f == c)));
     let selected = signal(start.unwrap_or(0));
-    let offset = signal(0.0f32);
 
     let name = {
         let files = Rc::clone(&files);
@@ -219,7 +214,7 @@ fn picker(current: Signal<Option<PathBuf>>, open: Signal<bool>) -> impl View {
                 .child(text(move || name().unwrap_or_default()).font_size(13).color(SUBTEXT))
                 .child(text(position).font_size(13).color(OVERLAY)),
         )
-        .child(column().height(fill()).gap(GAP).scroll_y(offset).children(rows))
+        .child(scroll_y(column().gap(GAP).children(rows)).height(fill()))
 }
 
 /// One thumbnail: decoded (on a worker, at the size it is shown) while it

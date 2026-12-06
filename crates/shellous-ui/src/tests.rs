@@ -368,15 +368,15 @@ fn input_region_is_recomputed_only_when_nodes_move_or_start_painting() {
 
 #[test]
 fn a_clipping_node_stands_for_its_children_in_the_input_region() {
-    let offset = signal(0.0f32);
-    let mut ui = Ui::new(
-        row().child(
-            column()
-                .size(50, 32)
-                .scroll_y(offset)
-                .children((0..100).map(|_| rect().size(50, 10).background(RED).on_click(|| {}))),
-        ),
-    );
+    let mut ui =
+        Ui::new(
+            row().child(
+                scroll_y(column().children(
+                    (0..100).map(|_| rect().size(50, 10).background(RED).on_click(|| {})),
+                ))
+                .size(50, 32),
+            ),
+        );
     frame(&mut ui);
     assert_eq!(ui.input_region_changed(), Some(&[Rect::new(0, 0, 50, 32)][..]));
 }
@@ -1370,10 +1370,12 @@ fn settled(ui: &mut Ui, size: Size) -> Vec<Quad> {
 }
 
 /// Ten 20 px rows in a 32 px tall vertical scroll area: 168 px of range.
-fn list(offset: Signal<f32>, selected: Signal<usize>) -> Element {
-    column().height(fill()).scroll_y(offset).children((0..10).map(move |i| {
+fn list(offset: ScrollHandle, selected: Signal<usize>) -> Scroll {
+    scroll_y(column().children((0..10).map(move |i| {
         rect().height(20).background(RED).scroll_into_view(move || selected.get() == i)
-    }))
+    })))
+    .height(fill())
+    .handle(offset)
 }
 
 #[test]
@@ -1401,36 +1403,52 @@ fn clipped_out_parts_take_no_input() {
 
 #[test]
 fn scroll_moves_the_children_within_range() {
-    let offset = signal(0.0f32);
+    let offset = ScrollHandle::new();
     let mut ui = Ui::new(list(offset, signal(99)));
     assert_eq!(settled(&mut ui, BAR)[0].rect, [0.0, 0.0, 200.0, 20.0]);
 
-    offset.set(10.0);
+    offset.to_y(10.0);
     let quads = settled(&mut ui, BAR);
     assert_eq!(quads[0].rect[1], -10.0, "children move up by the offset");
     assert_eq!(quads.len(), 3, "only the rows that show are drawn");
 
-    offset.set(1000.0);
+    offset.to_y(1000.0);
     let quads = settled(&mut ui, BAR);
     let last = quads.last().unwrap();
     assert_eq!(last.rect[1] + last.rect[3], 32.0, "clamped: the last row ends at the bottom");
 }
 
 #[test]
+fn a_scroll_box_scrolls_a_dynamic_child() {
+    let (offset, on) = (ScrollHandle::new(), signal(false));
+    let rows = || column().children((0..10).map(|_| rect().height(20).background(RED)));
+    let mut ui = Ui::new(scroll_y(show(on, rows)).height(fill()).handle(offset));
+    assert!(settled(&mut ui, BAR).is_empty(), "nothing shown yet");
+
+    on.set(true);
+    offset.to_y(1000.0);
+    let quads = settled(&mut ui, BAR);
+    let last = quads.last().unwrap();
+    assert_eq!(last.rect[1] + last.rect[3], 32.0, "scrolled to the end of the shown rows");
+}
+
+#[test]
 fn a_scroll_area_takes_no_room_on_its_axis() {
-    let mut ui =
-        Ui::new(zstack().align(Align::Start).child(
-            column().background(BLUE).child(rect().size(10, 8)).child(
-                column().scroll_y(signal(0.0)).children((0..10).map(|_| rect().size(10, 20))),
-            ),
-        ));
+    let mut ui = Ui::new(
+        zstack().align(Align::Start).child(
+            column()
+                .background(BLUE)
+                .child(rect().size(10, 8))
+                .child(scroll_y(column().children((0..10).map(|_| rect().size(10, 20))))),
+        ),
+    );
     let quads = ui.paint(BAR, 1.0, |q, _, _| q.to_vec());
     assert_eq!(quads[0].rect[3], 8.0, "the long list does not make its parent grow");
 }
 
 #[test]
 fn wheel_scrolls_by_a_step_and_passes_on_at_the_end() {
-    let offset = signal(0.0f32);
+    let offset = ScrollHandle::new();
     let outer = counter();
     let seen = Rc::clone(&outer);
     let mut ui = Ui::new(
@@ -1446,15 +1464,15 @@ fn wheel_scrolls_by_a_step_and_passes_on_at_the_end() {
 
     assert!(ui.scroll(0.0, 15.0, true, 0));
     let step = 32f32.powf(2.0 / 3.0);
-    assert!((offset.get() - step).abs() < 1e-3, "one notch: {}", offset.get());
+    assert!((ui.scroll_target() - step).abs() < 1e-3, "one notch: {}", ui.scroll_target());
     assert_eq!(outer.get(), 0, "the list took it");
 
     assert!(ui.scroll(0.0, 1000.0, false, 0));
-    assert_eq!(offset.get(), 168.0, "touchpad pixels, clamped to the range");
+    assert_eq!(ui.scroll_target(), 168.0, "touchpad pixels, clamped to the range");
     frame(&mut ui);
     assert!(ui.scroll(0.0, 5.0, false, 0), "at the end: the parent's handler gets it");
     assert_eq!(outer.get(), 1);
-    assert_eq!(offset.get(), 168.0);
+    assert_eq!(ui.scroll_target(), 168.0);
 }
 
 #[test]
@@ -1481,21 +1499,25 @@ fn on_scroll_handlers_run_deepest_first() {
 
 #[test]
 fn a_selected_node_is_scrolled_into_view() {
-    let (offset, selected) = (signal(0.0f32), signal(0usize));
+    let (offset, selected) = (ScrollHandle::new(), signal(0usize));
     let mut ui = Ui::new(list(offset, selected));
     settled(&mut ui, BAR);
-    assert_eq!(offset.get(), 0.0, "the first row already shows");
+    assert_eq!(ui.scroll_target(), 0.0, "the first row already shows");
 
     selected.set(5);
     settled(&mut ui, BAR);
-    assert_eq!(offset.get(), 5.0 * 20.0 + 20.0 - 32.0, "scrolled just enough: row 5 at the bottom");
+    assert_eq!(
+        ui.scroll_target(),
+        5.0 * 20.0 + 20.0 - 32.0,
+        "scrolled just enough: row 5 at the bottom"
+    );
     let quads = settled(&mut ui, BAR);
     let row5 = quads.iter().find(|q| q.rect[1] > 0.0 && q.rect[1] + q.rect[3] == 32.0);
     assert!(row5.is_some(), "and it is drawn there once the glide ends");
 
     selected.set(2);
     settled(&mut ui, BAR);
-    assert_eq!(offset.get(), 40.0, "back up: row 2 at the top");
+    assert_eq!(ui.scroll_target(), 40.0, "back up: row 2 at the top");
 }
 
 #[test]
@@ -1503,7 +1525,7 @@ fn a_fresh_list_starts_at_its_selection_without_passing_the_rows_above() {
     // Rows that were ever near the visible area: what a thumbnail grid
     // would load.
     let seen: Rc<RefCell<Vec<usize>>> = Rc::default();
-    let offset = signal(0.0f32);
+    let offset = ScrollHandle::new();
     let rows = {
         let seen = Rc::clone(&seen);
         (0..10).map(move |i| {
@@ -1515,14 +1537,14 @@ fn a_fresh_list_starts_at_its_selection_without_passing_the_rows_above() {
             })
         })
     };
-    let mut ui = Ui::new(column().height(fill()).scroll_y(offset).children(rows));
+    let mut ui = Ui::new(scroll_y(column().children(rows)).height(fill()).handle(offset));
 
     let quads = ui.paint(BAR, 1.0, |q, _, _| q.to_vec());
     assert!(!ui.is_animating(), "no glide on the first frame");
     let row8 = quads.iter().find(|q| q.rect[1] + q.rect[3] == 32.0 && q.rect[1] > 0.0);
     assert!(row8.is_some(), "row 8 drawn at the bottom by the very first frame");
     settled(&mut ui, BAR);
-    assert_eq!(offset.get(), 8.0 * 20.0 + 20.0 - 32.0);
+    assert_eq!(ui.scroll_target(), 8.0 * 20.0 + 20.0 - 32.0);
 
     let mut seen = seen.borrow().clone();
     seen.sort_unstable();
@@ -1532,7 +1554,7 @@ fn a_fresh_list_starts_at_its_selection_without_passing_the_rows_above() {
 
 #[test]
 fn touchpad_scrolls_follow_the_fingers_and_wheel_notches_glide() {
-    let offset = signal(0.0f32);
+    let offset = ScrollHandle::new();
     let mut ui = Ui::new(list(offset, signal(99)));
     settled(&mut ui, BAR);
     ui.pointer_move(10.0, 10.0);
@@ -1551,14 +1573,15 @@ fn touchpad_scrolls_follow_the_fingers_and_wheel_notches_glide() {
 fn visibility_has_a_margin_and_hysteresis_and_reports_buffer_pixels() {
     // Rows 20 px tall in a 32 px scroll area: near means within 16 px
     // (half the area) of it; it turns false only past 64 px (twice).
-    let offset = signal(0.0f32);
+    let offset = ScrollHandle::new();
     let seen: Rc<RefCell<Vec<(usize, Visible)>>> = Rc::default();
     let rows = (0..10).map(|i| {
         let seen = Rc::clone(&seen);
         rect().height(20).on_visible(move |v| seen.borrow_mut().push((i, v)))
     });
-    let mut ui =
-        Ui::new(column().height(fill()).scroll_y(offset).children(rows.collect::<Vec<_>>()));
+    let mut ui = Ui::new(
+        scroll_y(column().children(rows.collect::<Vec<_>>())).height(fill()).handle(offset),
+    );
     let near = |seen: &Rc<RefCell<Vec<(usize, Visible)>>>| {
         let mut state = [None; 10];
         for (i, v) in seen.borrow().iter() {
@@ -1585,24 +1608,26 @@ fn visibility_has_a_margin_and_hysteresis_and_reports_buffer_pixels() {
 
     // Scroll 60 px down: row 0 (0..20) ends 40 px above the view: past the
     // entering margin but within the leaving one, so it stays near.
-    offset.set(60.0);
+    offset.to_y(60.0);
     settled(&mut ui, BAR);
     let state = near(&seen);
     assert_eq!(state[0], None, "row 0 unchanged: still near");
     assert_eq!(state[4], Some(true), "row 4 (80..100) came near");
 
     // Far down: row 0 is now beyond twice the area and lets go.
-    offset.set(168.0);
+    offset.to_y(168.0);
     settled(&mut ui, BAR);
     assert_eq!(near(&seen)[0], Some(false));
 }
 
 /// Like [`list`], but row `i` is colored with red = `i`, so the scroll
 /// offset shown can be read from any visible row.
-fn numbered_list(offset: Signal<f32>) -> Element {
-    column().height(fill()).scroll_y(offset).children(
+fn numbered_list(offset: ScrollHandle) -> Scroll {
+    scroll_y(column().children(
         (0..10u32).map(|i| rect().height(20).background(Rgba::hex(0x0000_00ff | (i << 24)))),
-    )
+    ))
+    .height(fill())
+    .handle(offset)
 }
 
 /// The scroll offset the quads show: row `i` is at `20 i - offset`.
@@ -1613,7 +1638,7 @@ fn shown_offset(quads: &[Quad]) -> f32 {
 
 #[test]
 fn a_fast_swipe_keeps_scrolling_after_the_fingers_lift() {
-    let offset = signal(0.0f32);
+    let offset = ScrollHandle::new();
     let mut ui = Ui::new(numbered_list(offset));
     settled(&mut ui, BAR);
     ui.pointer_move(10.0, 10.0);
@@ -1622,11 +1647,11 @@ fn a_fast_swipe_keeps_scrolling_after_the_fingers_lift() {
     for t in [0, 10, 20] {
         ui.scroll(0.0, 10.0, false, t);
     }
-    assert_eq!(offset.get(), 30.0, "1:1 while the fingers move");
+    assert_eq!(ui.scroll_target(), 30.0, "1:1 while the fingers move");
     assert!(ui.scroll_end(25), "flung");
     // An 800 ms ease-out starting at 1000 px/s covers 267 px: clamped to
     // the end of the list (168).
-    assert_eq!(offset.get(), 168.0);
+    assert_eq!(ui.scroll_target(), 168.0);
     let t = Instant::now();
     ui.paint_at(t, BAR, 1.0, |_, _, _| ());
     let early = ui.paint_at(t + Duration::from_millis(100), BAR, 1.0, |q, _, _| shown_offset(q));
@@ -1642,7 +1667,7 @@ fn a_fast_swipe_keeps_scrolling_after_the_fingers_lift() {
 
 #[test]
 fn fingers_that_rest_before_lifting_do_not_fling() {
-    let offset = signal(0.0f32);
+    let offset = ScrollHandle::new();
     let mut ui = Ui::new(list(offset, signal(99)));
     settled(&mut ui, BAR);
     ui.pointer_move(10.0, 10.0);
@@ -1650,8 +1675,9 @@ fn fingers_that_rest_before_lifting_do_not_fling() {
         ui.scroll(0.0, 10.0, false, t);
     }
     assert!(!ui.scroll_end(200), "resting 180 ms: no speed left");
-    assert_eq!(offset.get(), 30.0);
+    assert_eq!(ui.scroll_target(), 30.0);
     assert!(!ui.scroll_end(210), "and only once");
 }
 
 mod perf;
+mod perf_scroll;

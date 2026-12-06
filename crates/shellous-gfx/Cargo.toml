@@ -1,6 +1,6 @@
 [package]
 name = "shellous-gfx"
-description = "EGL and OpenGL ES rendering and graphics resource management for Wayland surfaces."
+description = "EGL and OpenGL ES 3.0 rendering for Wayland surfaces: instanced quads, glyph and image textures, and presenting with damage."
 version = "0.1.1"
 edition.workspace = true
 license.workspace = true

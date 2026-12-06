@@ -9,8 +9,7 @@ use shellous_text::with_atlas;
 use shellous_types::{KeyEvent, Rect, Size};
 
 use crate::tree::{
-    Damage, HoverHandler, KeyHandler, NodeId, ScrollEvent, ScrollWrite, Tree, UiStats, Visible,
-    VisibleHandler,
+    Damage, HoverHandler, KeyHandler, NodeId, ScrollEvent, Tree, UiStats, Visible, VisibleHandler,
 };
 use crate::view::{BuildCx, View};
 
@@ -50,8 +49,6 @@ pub struct Ui {
     input_scratch: Vec<Rect>,
     /// Reused buffer for dispatching keys.
     key_handlers: Vec<KeyHandler>,
-    /// Reused buffer for scroll offsets to write.
-    scroll_writes: Vec<ScrollWrite>,
     /// Reused buffer for visibility changes to report.
     visible_calls: Vec<(VisibleHandler, Visible)>,
     /// Recent finger scrolling, for kinetic scrolling.
@@ -78,7 +75,6 @@ impl Ui {
             input_key: None,
             input_scratch: Vec::new(),
             key_handlers: Vec::new(),
-            scroll_writes: Vec::new(),
             visible_calls: Vec::new(),
             swipe: None,
         }
@@ -131,9 +127,6 @@ impl Ui {
                 draw(tree.quads(), damage, upload)
             })
         };
-        // Nodes that asked to be scrolled into view, now that layout knows
-        // where they are. The offsets animate from the next frame on.
-        self.write_scroll_offsets();
         // Visibility changed by this frame's layout or scrolling.
         let mut calls = std::mem::take(&mut self.visible_calls);
         self.tree.borrow_mut().take_visible_changes(&mut calls);
@@ -177,7 +170,6 @@ impl Ui {
             }
         }
         self.path = path;
-        self.write_scroll_offsets();
 
         // Remember recent finger motion on the node that scrolled, for a
         // fling when the fingers lift.
@@ -225,22 +217,7 @@ impl Ui {
         // Distance covered after the first sample, over the time it took.
         let secs = span as f32 / 1000.0;
         let (dx, dy) = samples[1..].iter().fold((0.0, 0.0), |(x, y), s| (x + s.1, y + s.2));
-        let flung = self.tree.borrow_mut().fling(swipe.node, dx / secs, dy / secs);
-        self.write_scroll_offsets();
-        flung
-    }
-
-    /// Writes the scroll offsets the tree asked for, with the tree released:
-    /// the offsets' bindings update it.
-    fn write_scroll_offsets(&mut self) {
-        let mut writes = std::mem::take(&mut self.scroll_writes);
-        self.tree.borrow_mut().take_scroll_writes(&mut writes);
-        for (offset, value) in writes.drain(..) {
-            if offset.is_alive() {
-                offset.set(value);
-            }
-        }
-        self.scroll_writes = writes;
+        self.tree.borrow_mut().fling(swipe.node, dx / secs, dy / secs)
     }
 
     /// True while an animation is in motion. Request another frame and paint
@@ -360,6 +337,12 @@ impl Ui {
         }
         std::mem::swap(&mut self.input, &mut self.input_scratch);
         Some(&self.input)
+    }
+
+    /// The vertical offset the first scroll box is going to.
+    #[cfg(test)]
+    pub(crate) fn scroll_target(&self) -> f32 {
+        self.tree.borrow().scroll_target()
     }
 
     pub fn stats(&self) -> UiStats {

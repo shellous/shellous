@@ -7,7 +7,7 @@
 //! wakes up.
 //!
 //! ```no_run
-//! use shellous::{Align, Animate, App, Layer, LayerAnchor, LayerConfig, Rgba, Size, rect, row, signal, text};
+//! use shellous::prelude::*;
 //!
 //! App::new()?
 //!     .per_output(
@@ -74,9 +74,10 @@ pub use shellous_reactive::{
 pub use shellous_service::Service;
 pub use shellous_ui::{
     Align, AlignSelf, Animate, Animated, Corner, Corners, Damage, Dynamic, Easing, Element, Font,
-    FontError, Insets, IntoBind, Justify, Length, Look, ScrollEvent, Spring, Transition, Ui, View,
-    Visible, animated, column, each, either, fill, fillet, fit, image, keyed, look, motion, pct,
-    rect, row, set_default_font, show, spacer, text, zstack,
+    FontError, Insets, IntoBind, Justify, Length, Look, Scroll, ScrollEvent, ScrollHandle, Spring,
+    Transition, Ui, View, Visible, animated, column, each, either, fill, fillet, fit, image, keyed,
+    look, motion, pct, rect, row, scroll_x, scroll_xy, scroll_y, set_default_font, show, spacer,
+    text, zstack,
 };
 pub use shellous_wayland::{
     IntoSurfaceConfig, KeyEvent, KeyState, KeyboardInteractivity, Keysym, Layer, LayerAnchor,
@@ -84,3 +85,27 @@ pub use shellous_wayland::{
     ScrollSource, SeatId, Size, SurfaceConfig, SurfaceId, ToplevelConfig, ToplevelConfigBuilder,
     WaylandEvent,
 };
+
+/// What writing a shell usually needs, in one import:
+///
+/// ```
+/// use shellous::prelude::*;
+/// ```
+///
+/// The app, surfaces, views and their layout, paint and animation types,
+/// signals and memos, input and background tasks. Lower-level items (the
+/// [`Ui`] driver, raw Wayland events, reactive internals) stay at the
+/// crate root and in its modules. Names that commonly clash with other
+/// crates (`Error`, `Rect`) are left out.
+pub mod prelude {
+    pub use crate::{
+        Align, AlignSelf, Animate, Animated, App, Corner, Corners, Easing, Element, Fit, Font,
+        Image, Insets, IntoBind, Justify, KeyEvent, KeyState, KeyboardInteractivity, Keysym, Layer,
+        LayerAnchor, LayerConfig, Length, Look, Margin, Memo, Modifiers, OutputInfo, ReadSignal,
+        Rgba, Scroll, ScrollEvent, ScrollHandle, Signal, Size, Spring, Task, ToplevelConfig,
+        Transition, View, Visible, animated, batch, column, each, effect, either, fill, fillet,
+        fit, image, keyed, look, memo, motion, on_cleanup, pct, rect, resource, row, scroll_x,
+        scroll_xy, scroll_y, set_default_font, show, signal, spacer, spawn_blocking, text, untrack,
+        zstack,
+    };
+}

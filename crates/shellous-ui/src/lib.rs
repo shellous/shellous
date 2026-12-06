@@ -2,7 +2,7 @@
 //!
 //! Three layers:
 //! - **views** describe the UI with builders ([`row`], [`column`],
-//!   [`zstack`], [`rect`], [`fillet`], [`spacer`], [`text`], [`image`], and the dynamic
+//!   [`zstack`], [`rect`], [`fillet`], [`spacer`], [`text`], [`image`], [`scroll_y`], and the dynamic
 //!   [`show`], [`either`], [`each`]). They run once and are consumed;
 //! - **nodes** are the retained tree the views build. Props are stored as
 //!   plain values and updated in place;
@@ -48,8 +48,8 @@ pub use style::{Align, AlignSelf, Corners, Insets, Justify, Length, fill, fit, p
 pub use tree::{Damage, NodeId, ScrollEvent, UiStats, Visible};
 pub use ui::Ui;
 pub use view::{
-    BuildCx, Dynamic, Element, View, column, each, either, fillet, image, keyed, rect, row, show,
-    spacer, text, zstack,
+    BuildCx, Dynamic, Element, Scroll, ScrollHandle, View, column, each, either, fillet, image,
+    keyed, rect, row, scroll_x, scroll_xy, scroll_y, show, spacer, text, zstack,
 };
 
 #[cfg(test)]

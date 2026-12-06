@@ -28,11 +28,9 @@ use std::time::Duration;
 
 use chrono::{Local, Timelike};
 use shellous::calloop::timer::{TimeoutAction, Timer};
+use shellous::prelude::*;
 use shellous::{
-    Align, Animate, App, Battery, BatteryService, BatteryStatus, Compositor, CompositorService,
-    Corner, Corners, Element, Font, Justify, Layer, LayerAnchor, LayerConfig, Memo, OutputInfo,
-    ReadSignal, Rgba, Signal, Size, View, Workspace, WorkspaceId, animated, column, each, fillet,
-    fit, keyed, look, memo, motion, pct, rect, row, set_default_font, show, signal, text, zstack,
+    Battery, BatteryService, BatteryStatus, Compositor, CompositorService, Workspace, WorkspaceId,
 };
 
 const BAR_HEIGHT: u32 = 32;

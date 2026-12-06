@@ -25,12 +25,11 @@ use std::time::{Duration, Instant};
 use rustc_hash::FxHasher;
 use shellous_gfx::Quad;
 use shellous_image::{Fit, Image};
-use shellous_reactive::Signal;
 use shellous_text::{Font, TextLayout, default_font, with_atlas};
 use shellous_types::{Corner, KeyEvent, Rect, Rgba, Size};
 use slotmap::{SlotMap, new_key_type};
 
-use crate::anim::{Easing, Interpolate, Look, Running, Transition, Vec4};
+use crate::anim::{Easing, Interpolate, Look, Running, Spring, Transition, Vec4};
 use crate::layout::{Bounds, Child, content_size, place_children_into};
 use crate::style::{Corners, LayoutStyle, Length};
 
@@ -54,9 +53,6 @@ pub(crate) struct Paint {
     pub(crate) translate: (f32, f32),
     /// Children are drawn only inside this node's box.
     pub(crate) clip: bool,
-    /// How far the children are scrolled, logical pixels: they move by
-    /// minus this. Clamped to the scroll range when drawn.
-    pub(crate) scroll: (f32, f32),
 }
 
 impl Default for Paint {
@@ -70,7 +66,6 @@ impl Default for Paint {
             opacity: 1.0,
             translate: (0.0, 0.0),
             clip: false,
-            scroll: (0.0, 0.0),
         }
     }
 }
@@ -109,6 +104,9 @@ pub(crate) enum Content {
     /// No box of its own: layout and painting treat its children as
     /// children of its parent. Holds the dynamic part of `show`/`each`.
     Fragment,
+    /// A box showing part of its child, which it scrolls and clips. Built
+    /// by [`scroll_y`](crate::scroll_y) and friends.
+    Viewport(Viewport),
 }
 
 pub(crate) type ClickHandler = Rc<dyn Fn()>;
@@ -190,23 +188,74 @@ fn note_visibility(
 /// One notch of a mouse wheel, in the units the compositor reports.
 pub(crate) const WHEEL_NOTCH: f32 = 15.0;
 
-/// The offsets a scrolling node follows, per axis: signals the view owns.
-/// The tree reads them and asks for writes; it never writes them itself
-/// (the binding would re-enter the tree).
-#[derive(Clone, Copy, Default)]
-pub(crate) struct Scroll {
-    pub(crate) x: Option<Signal<f32>>,
-    pub(crate) y: Option<Signal<f32>>,
+/// A viewport's scrolling state, per axis `(x, y)`, logical pixels. The
+/// tree owns it: input, flings and scrolling into view change it directly,
+/// with no signal in between.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Viewport {
+    /// The axes it scrolls.
+    pub(crate) axes: (bool, bool),
+    /// Where it is going: wheel notches add up here.
+    target: (f32, f32),
+    /// The offset drawn now (animated toward `target`). Clamped to `max`
+    /// when drawn, so it may be set before layout knows the range.
+    shown: (f32, f32),
+    /// How far the child can scroll: how much it overflows the box.
+    max: (f32, f32),
+    /// The child's natural size, padding included, from the last measure.
+    natural: (f32, f32),
 }
 
-impl Scroll {
-    fn any(&self) -> bool {
-        self.x.is_some() || self.y.is_some()
+impl Viewport {
+    pub(crate) fn new(x: bool, y: bool) -> Self {
+        Self { axes: (x, y), ..Self::default() }
+    }
+
+    /// The offset its child is moved by: the shown offset on the axes it
+    /// scrolls, within range.
+    fn offset(&self) -> (f32, f32) {
+        let axis = |on: bool, v: f32, max: f32| if on { v.clamp(0.0, max) } else { 0.0 };
+        (axis(self.axes.0, self.shown.0, self.max.0), axis(self.axes.1, self.shown.1, self.max.1))
     }
 }
 
-/// A scroll offset to set, after the tree is released.
-pub(crate) type ScrollWrite = (Signal<f32>, f32);
+/// A programmatic scroll (see [`ScrollHandle`](crate::ScrollHandle)).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum ScrollTo {
+    /// To this offset on each given axis.
+    To(Option<f32>, Option<f32>),
+    /// By this much from where it is going.
+    By(f32, f32),
+}
+
+/// How a viewport glides to a new offset: wheel notches, scrolling into
+/// view, [`ScrollHandle`](crate::ScrollHandle) jumps.
+const SCROLL_GLIDE: Transition = Transition::Spring(Spring::snappy());
+
+/// One of a viewport's axes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Axis {
+    X,
+    Y,
+}
+
+impl Axis {
+    const BOTH: [Axis; 2] = [Axis::X, Axis::Y];
+
+    fn of<T: Copy>(self, pair: (T, T)) -> T {
+        match self {
+            Axis::X => pair.0,
+            Axis::Y => pair.1,
+        }
+    }
+
+    fn set<T>(self, pair: &mut (T, T), value: T) {
+        match self {
+            Axis::X => pair.0 = value,
+            Axis::Y => pair.1 = value,
+        }
+    }
+}
 
 /// Where a node to scroll into view lies on one axis, relative to its
 /// scrolling ancestor's content, and the margins to keep around it.
@@ -279,10 +328,6 @@ pub(crate) struct Node {
     /// so a freshly built view does not animate in from defaults.
     ready: bool,
     pub(crate) handlers: Handlers,
-    /// Scrolls its children: the offsets it follows.
-    scroll: Scroll,
-    /// How far the children can scroll: how much they overflow the box.
-    scroll_max: (f32, f32),
     /// Its nearest scrolling ancestor keeps it in view (see
     /// [`Tree::set_reveal`]).
     reveal: bool,
@@ -388,8 +433,8 @@ pub(crate) struct Tree {
     preparing: bool,
     /// Nodes that just asked to be scrolled into view.
     reveal_pending: Vec<NodeId>,
-    /// Scroll offsets to set once the tree is released.
-    scroll_writes: Vec<ScrollWrite>,
+    /// Scroll requests from handles, applied after the next layout.
+    scroll_pending: Vec<(NodeId, ScrollTo)>,
     /// Nodes whose [`Visible`] changed in the last paint.
     visible_changes: Vec<NodeId>,
     /// Nodes may have moved (layout, translate, scroll) since the last
@@ -427,7 +472,7 @@ impl Tree {
             layout_moved: false,
             input_dirty: false,
             reveal_pending: Vec::new(),
-            scroll_writes: Vec::new(),
+            scroll_pending: Vec::new(),
             visible_changes: Vec::new(),
             scratch_ids: Vec::new(),
             scratch_children: Vec::new(),
@@ -442,7 +487,12 @@ impl Tree {
     }
 
     fn is_clean(&self) -> bool {
-        !self.layout_dirty && !self.rebuild && self.patch.is_empty() && self.removed.is_empty()
+        !self.layout_dirty
+            && !self.rebuild
+            && self.patch.is_empty()
+            && self.removed.is_empty()
+            && self.reveal_pending.is_empty()
+            && self.scroll_pending.is_empty()
     }
 
     /// Asks for a redraw if this change made a clean tree dirty. Changes
@@ -478,8 +528,6 @@ impl Tree {
             queued: false,
             ready: false,
             handlers,
-            scroll: Scroll::default(),
-            scroll_max: (0.0, 0.0),
             reveal: false,
             visible: None,
             fit_glide: [None; 2],
@@ -814,21 +862,6 @@ impl Tree {
         true
     }
 
-    /// Makes `id` scroll its children on one axis, following `offset`.
-    pub(crate) fn set_scroll_axis(&mut self, id: NodeId, horizontal: bool, offset: Signal<f32>) {
-        let was_clean = self.is_clean();
-        let Some(node) = self.nodes.get_mut(id) else { return };
-        if horizontal {
-            node.scroll.x = Some(offset);
-        } else {
-            node.scroll.y = Some(offset);
-        }
-        // It measures differently now, and clips its children.
-        self.mark_layout(id);
-        self.rebuild = true;
-        self.wake(was_clean);
-    }
-
     /// Whether `id`'s nearest scrolling ancestor keeps it in view. Turning
     /// it on scrolls there on the next frame, after layout.
     pub(crate) fn set_reveal(&mut self, id: NodeId, reveal: bool) -> bool {
@@ -839,23 +872,62 @@ impl Tree {
         }
         node.reveal = reveal;
         if reveal {
+            // Nothing else may be dirty: the pending reveal alone makes the
+            // tree unclean, so a frame is prepared for it.
             self.reveal_pending.push(id);
-            // Nothing else may be dirty: still prepare a frame for it.
-            self.rebuild = true;
             self.wake(was_clean);
         }
         true
     }
 
-    /// Scrolls `id` by `event`, if it scrolls and is not already at the end
-    /// that way. The new offsets are queued (see
-    /// [`Tree::take_scroll_writes`]). Returns whether it moved.
+    fn viewport(&self, id: NodeId) -> Option<&Viewport> {
+        match &self.nodes.get(id)?.content {
+            Content::Viewport(v) => Some(v),
+            _ => None,
+        }
+    }
+
+    fn viewport_mut(&mut self, id: NodeId) -> Option<&mut Viewport> {
+        match &mut self.nodes.get_mut(id)?.content {
+            Content::Viewport(v) => Some(v),
+            _ => None,
+        }
+    }
+
+    /// Sets the offset viewport `id` shows on `axis` (an animation step).
+    /// Only its child moves: a repaint, never a relayout, and never a new
+    /// input region (the viewport stands for its child there).
+    pub(crate) fn set_scroll_shown(&mut self, id: NodeId, axis: Axis, value: f32) -> bool {
+        let was_clean = self.is_clean();
+        let Some(v) = self.viewport_mut(id) else { return false };
+        if axis.of(v.shown) == value {
+            return false;
+        }
+        axis.set(&mut v.shown, value);
+        self.queue_patch(id);
+        self.wake(was_clean);
+        true
+    }
+
+    /// Sends viewport `id` toward offset `to` on `axis`: gliding with
+    /// `glide`, or there at once (`None`, or not drawn yet).
+    fn scroll_axis(&mut self, id: NodeId, axis: Axis, to: f32, glide: Option<Transition>) {
+        let Some(v) = self.viewport_mut(id) else { return };
+        axis.set(&mut v.target, to);
+        match axis {
+            Axis::X => self.animate_to::<slot::ScrollX>(id, to, glide),
+            Axis::Y => self.animate_to::<slot::ScrollY>(id, to, glide),
+        };
+    }
+
+    /// Scrolls viewport `id` by `event`, if it is not already at the end
+    /// that way. Returns whether it moved.
     pub(crate) fn scroll_by(&mut self, id: NodeId, event: &ScrollEvent) -> bool {
-        let Some(node) = self.nodes.get(id) else { return false };
-        let Scroll { x, y } = node.scroll;
+        let Some(&v) = self.viewport(id) else { return false };
+        let frame = self.nodes[id].frame;
         let (mut dx, mut dy) = (event.dx, event.dy);
         // A wheel turns vertically: it scrolls a horizontal-only box sideways.
-        if x.is_some() && y.is_none() && dx == 0.0 {
+        if v.axes == (true, false) && dx == 0.0 {
             (dx, dy) = (dy, 0.0);
         }
         // A wheel notch moves by a step that grows with the box, like GTK:
@@ -863,74 +935,86 @@ impl Tree {
         let step = |delta: f32, extent: f32| {
             if event.wheel { delta / WHEEL_NOTCH * extent.max(1.0).powf(2.0 / 3.0) } else { delta }
         };
-        let (fx, fy) = (step(dx, node.frame.w), step(dy, node.frame.h));
-        let (shown_xy, max_xy) = (node.paint.scroll, node.scroll_max);
+        let delta = (step(dx, frame.w), step(dy, frame.h));
+        // A wheel's notches glide. Fingers move the content 1:1, with no
+        // glide trailing behind them.
+        let glide = if event.wheel { Some(SCROLL_GLIDE) } else { None };
         let mut moved = false;
-        for (horizontal, axis, delta, max) in [(true, x, fx, max_xy.0), (false, y, fy, max_xy.1)] {
-            let Some(offset) = axis.filter(|s| s.is_alive()) else { continue };
-            if delta == 0.0 {
+        for axis in Axis::BOTH {
+            let (d, max) = (axis.of(delta), axis.of(v.max));
+            if !axis.of(v.axes) || d == 0.0 {
                 continue;
             }
             // Wheel notches add up toward the target; fingers move what is
             // shown (which differs from the target mid-glide or mid-fling).
-            let shown = if horizontal { shown_xy.0 } else { shown_xy.1 };
-            let current = if event.wheel { offset.get_untracked() } else { shown }.clamp(0.0, max);
-            let next = (current + delta).clamp(0.0, max);
-            if next == current {
-                continue;
+            let from = if event.wheel { axis.of(v.target) } else { axis.of(v.shown) };
+            let current = from.clamp(0.0, max);
+            let next = (current + d).clamp(0.0, max);
+            if next != current {
+                self.scroll_axis(id, axis, next, glide);
+                moved = true;
             }
-            // Fingers move the content 1:1: no glide trailing behind them.
-            // Set now, the offset's binding then finds nothing to animate.
-            // A wheel's notches glide.
-            if !event.wheel {
-                if horizontal {
-                    self.animate_to::<slot::ScrollX>(id, next, None);
-                } else {
-                    self.animate_to::<slot::ScrollY>(id, next, None);
-                }
-            }
-            self.scroll_writes.push((offset, next));
-            moved = true;
         }
         moved
     }
 
-    /// Kinetic scrolling: keeps `id`'s content moving after the fingers
-    /// left the touchpad at `vx, vy` (logical pixels per second), slowing
-    /// to a stop. It starts at the finger's speed: an ease-out over
+    /// Kinetic scrolling: keeps viewport `id`'s content moving after the
+    /// fingers left the touchpad at `vx, vy` (logical pixels per second),
+    /// slowing to a stop. It starts at the finger's speed: an ease-out over
     /// `FLING` covers `v * FLING / 3`. Returns whether it moved.
     pub(crate) fn fling(&mut self, id: NodeId, vx: f32, vy: f32) -> bool {
         const FLING: Duration = Duration::from_millis(800);
         const MIN_SPEED: f32 = 100.0;
-        let Some(node) = self.nodes.get(id) else { return false };
-        let Scroll { x, y } = node.scroll;
-        let axes = [
-            (true, x, vx, node.paint.scroll.0, node.scroll_max.0),
-            (false, y, vy, node.paint.scroll.1, node.scroll_max.1),
-        ];
+        let Some(&v) = self.viewport(id) else { return false };
         let glide = Some(Transition::tween(FLING, Easing::EaseOut));
         let mut moved = false;
-        for (horizontal, axis, v, shown, max) in axes {
-            let Some(offset) = axis.filter(|s| s.is_alive()) else { continue };
-            if v.abs() < MIN_SPEED {
+        for axis in Axis::BOTH {
+            let (speed, max) = (axis.of((vx, vy)), axis.of(v.max));
+            if !axis.of(v.axes) || speed.abs() < MIN_SPEED {
                 continue;
             }
-            let current = shown.clamp(0.0, max);
-            let target = (current + v * FLING.as_secs_f32() / 3.0).clamp(0.0, max);
-            if target == current {
-                continue;
+            let current = axis.of(v.shown).clamp(0.0, max);
+            let target = (current + speed * FLING.as_secs_f32() / 3.0).clamp(0.0, max);
+            if target != current {
+                self.scroll_axis(id, axis, target, glide);
+                moved = true;
             }
-            // The offset's binding then retargets to the same value: the
-            // glide keeps its curve.
-            if horizontal {
-                self.animate_to::<slot::ScrollX>(id, target, glide);
-            } else {
-                self.animate_to::<slot::ScrollY>(id, target, glide);
-            }
-            self.scroll_writes.push((offset, target));
-            moved = true;
         }
         moved
+    }
+
+    /// Scrolls viewport `id` as a [`ScrollHandle`](crate::ScrollHandle)
+    /// asked, gliding there. Done after the next layout, so a jump asked
+    /// for together with new content sees that content's range.
+    pub(crate) fn scroll_to(&mut self, id: NodeId, to: Option<ScrollTo>) -> bool {
+        let Some(to) = to.filter(|_| self.viewport(id).is_some()) else { return false };
+        let was_clean = self.is_clean();
+        self.scroll_pending.push((id, to));
+        self.wake(was_clean);
+        true
+    }
+
+    /// Applies the [`Tree::scroll_to`] requests. Needs layout to be up to
+    /// date.
+    fn apply_scroll_requests(&mut self) {
+        for i in 0..self.scroll_pending.len() {
+            let (id, to) = self.scroll_pending[i];
+            let Some(&v) = self.viewport(id) else { continue };
+            let targets = match to {
+                ScrollTo::To(x, y) => (x, y),
+                ScrollTo::By(dx, dy) => (
+                    Some(v.target.0.clamp(0.0, v.max.0) + dx),
+                    Some(v.target.1.clamp(0.0, v.max.1) + dy),
+                ),
+            };
+            for axis in Axis::BOTH {
+                if let (true, Some(t)) = (axis.of(v.axes), axis.of(targets)) {
+                    let to = t.clamp(0.0, axis.of(v.max));
+                    self.scroll_axis(id, axis, to, Some(SCROLL_GLIDE));
+                }
+            }
+        }
+        self.scroll_pending.clear();
     }
 
     /// Nodes whose [`Visible`] changed since the last call, with the new
@@ -945,73 +1029,44 @@ impl Tree {
         }
     }
 
-    /// Offsets to write into the scroll signals, now that the tree may be
-    /// released: from [`Tree::scroll_by`], [`Tree::fling`] and scrolling
-    /// into view.
-    pub(crate) fn take_scroll_writes(&mut self, out: &mut Vec<ScrollWrite>) {
-        out.append(&mut self.scroll_writes);
-    }
-
-    /// Scrolls the nearest scrolling ancestor of each node that asked, so
-    /// the node is in view: as little as possible, keeping the ancestor's
+    /// Scrolls the nearest viewport around each node that asked, so the
+    /// node is in view: as little as possible, keeping the viewport's
     /// padding as a margin. Needs layout to be up to date.
     fn reveal_nodes(&mut self) {
         for i in 0..self.reveal_pending.len() {
             let id = self.reveal_pending[i];
-            if !self.nodes.get(id).is_some_and(|n| n.reveal) {
-                continue;
-            }
-            // Position relative to the scrolling ancestor's content origin.
-            let Some(node) = self.nodes.get(id) else { continue };
+            let Some(node) = self.nodes.get(id).filter(|n| n.reveal) else { continue };
+            // Position relative to the viewport's content origin.
             let (mut x, mut y, w, h) = (node.frame.x, node.frame.y, node.frame.w, node.frame.h);
             let mut parent = node.parent;
             while let Some(ancestor) = parent.and_then(|p| self.nodes.get(p)) {
-                if ancestor.scroll.any() {
+                if matches!(ancestor.content, Content::Viewport(_)) {
                     break;
                 }
                 x += ancestor.frame.x;
                 y += ancestor.frame.y;
                 parent = ancestor.parent;
             }
-            let Some(scroller_id) = parent else { continue };
-            let Some(scroller) = self.nodes.get(scroller_id) else { continue };
-            let (pad, frame, max) = (scroller.style.padding, scroller.frame, scroller.scroll_max);
-            // Not drawn yet (just built): it starts at the node, with no
-            // glide from the top, which would pass, show (and load)
-            // everything on the way.
-            let jump = !scroller.ready;
-            let axes = [
-                (
-                    true,
-                    scroller.scroll.x,
-                    Span { start: x, len: w, before: pad.left, after: pad.right },
-                    frame.w,
-                    max.0,
-                ),
-                (
-                    false,
-                    scroller.scroll.y,
-                    Span { start: y, len: h, before: pad.top, after: pad.bottom },
-                    frame.h,
-                    max.1,
-                ),
-            ];
-            for (horizontal, axis, span, view, max) in axes {
-                let Some(offset) = axis.filter(|s| s.is_alive()) else { continue };
-                let current = offset.get_untracked().clamp(0.0, max);
-                let next = span.offset_to_show(current, view, max);
-                if next == current {
+            let Some(scroller) = parent else { continue };
+            let Some(&v) = self.viewport(scroller) else { continue };
+            let (pad, frame) = (self.nodes[scroller].style.padding, self.nodes[scroller].frame);
+            let spans = (
+                (Span { start: x, len: w, before: pad.left, after: pad.right }, frame.w),
+                (Span { start: y, len: h, before: pad.top, after: pad.bottom }, frame.h),
+            );
+            for axis in Axis::BOTH {
+                if !axis.of(v.axes) {
                     continue;
                 }
-                if jump {
-                    // Shown now; the offset's binding then finds nothing to animate.
-                    if horizontal {
-                        self.animate_to::<slot::ScrollX>(scroller_id, next, None);
-                    } else {
-                        self.animate_to::<slot::ScrollY>(scroller_id, next, None);
-                    }
+                let ((span, view), max) = (axis.of(spans), axis.of(v.max));
+                let current = axis.of(v.target).clamp(0.0, max);
+                let next = span.offset_to_show(current, view, max);
+                // Not drawn yet (just built), it starts at the node: no
+                // glide from the top, which would pass, show (and load)
+                // everything on the way. `animate_to` jumps for it.
+                if next != current {
+                    self.scroll_axis(scroller, axis, next, Some(SCROLL_GLIDE));
                 }
-                self.scroll_writes.push((offset, next));
             }
         }
         self.reveal_pending.clear();
@@ -1176,6 +1231,9 @@ impl Tree {
         if !self.reveal_pending.is_empty() {
             self.reveal_nodes();
         }
+        if !self.scroll_pending.is_empty() {
+            self.apply_scroll_requests();
+        }
 
         self.damage.clear();
         let mut atlas_reset = false;
@@ -1332,7 +1390,10 @@ impl Tree {
         self.stats.measured += 1;
 
         let style = node.style;
-        let scroll = node.scroll;
+        let scrolls = match &node.content {
+            Content::Viewport(v) => Some(v.axes),
+            _ => None,
+        };
         let is_text = matches!(node.content, Content::Text(_));
         let image_size = match &node.content {
             // An image's natural size: one logical pixel per image pixel.
@@ -1351,13 +1412,19 @@ impl Tree {
             let (w, h) = content_size(&style, &self.scratch_children[child_base..]);
             self.scratch_children.truncate(child_base);
             self.scratch_ids.truncate(ids_base);
-            // On an axis it scrolls, the content does not count: the box is
-            // as big as it is given (fill, pct, px), never as the list.
-            let p = style.padding;
-            (
-                if scroll.x.is_some() { p.left + p.right } else { w },
-                if scroll.y.is_some() { p.top + p.bottom } else { h },
-            )
+            match scrolls {
+                None => (w, h),
+                // A viewport: on an axis it scrolls, its child does not
+                // count: the box is as big as it is given (fill, pct, px),
+                // never as the list. The child's size is kept for arranging.
+                Some((sx, sy)) => {
+                    if let Some(v) = self.viewport_mut(id) {
+                        v.natural = (w, h);
+                    }
+                    let p = style.padding;
+                    (if sx { p.left + p.right } else { w }, if sy { p.top + p.bottom } else { h })
+                }
+            }
         };
         let size = self.animated_size(id, size);
         if let Some(node) = self.nodes.get_mut(id) {
@@ -1485,10 +1552,21 @@ impl Tree {
         node.arrange_dirty = false;
         self.stats.arranged += 1;
         if node.children.is_empty() {
-            node.scroll_max = (0.0, 0.0);
+            if let Content::Viewport(v) = &mut node.content {
+                v.max = (0.0, 0.0);
+            }
             return;
         }
         let style = node.style;
+        // A viewport needs its child's natural size; measuring caches it,
+        // so this is free unless it is the root (which nothing measures).
+        let scrolls = match node.content {
+            Content::Viewport(_) => {
+                self.measure(id);
+                self.viewport(id).map(|v| (v.axes, v.natural))
+            }
+            _ => None,
+        };
         self.place_fragments(id, frame.w, frame.h);
 
         let (ids_base, child_base, frames_base) =
@@ -1496,25 +1574,36 @@ impl Tree {
         self.push_child_specs(id);
         let count = self.scratch_ids.len() - ids_base;
         // Child frames are relative to this node, so moving this node does
-        // not invalidate anything below it.
+        // not invalidate anything below it. A viewport lays its child out at
+        // its natural size on the axes it scrolls (at least the box's).
+        let inner = match scrolls {
+            Some(((sx, sy), (nw, nh))) => Bounds::new(
+                0.0,
+                0.0,
+                if sx { frame.w.max(nw) } else { frame.w },
+                if sy { frame.h.max(nh) } else { frame.h },
+            ),
+            None => Bounds::new(0.0, 0.0, frame.w, frame.h),
+        };
         let Self { scratch_children, scratch_frames, .. } = self;
-        let inner = Bounds::new(0.0, 0.0, frame.w, frame.h);
         place_children_into(&style, inner, &scratch_children[child_base..], scratch_frames);
         self.scratch_children.truncate(child_base);
 
-        // How far the children reach past the box (padding kept at the far
+        // How far the child reaches past the box (padding kept at the far
         // end): the scroll range.
-        let (mut right, mut bottom) = (0.0f32, 0.0f32);
-        for b in &self.scratch_frames[frames_base..frames_base + count] {
-            right = right.max(b.x + b.w);
-            bottom = bottom.max(b.y + b.h);
-        }
-        let max = (
-            (right + style.padding.right - frame.w).max(0.0),
-            (bottom + style.padding.bottom - frame.h).max(0.0),
-        );
-        if let Some(node) = self.nodes.get_mut(id) {
-            node.scroll_max = max;
+        if scrolls.is_some() {
+            let (mut right, mut bottom) = (0.0f32, 0.0f32);
+            for b in &self.scratch_frames[frames_base..frames_base + count] {
+                right = right.max(b.x + b.w);
+                bottom = bottom.max(b.y + b.h);
+            }
+            let max = (
+                (right + style.padding.right - frame.w).max(0.0),
+                (bottom + style.padding.bottom - frame.h).max(0.0),
+            );
+            if let Some(v) = self.viewport_mut(id) {
+                v.max = max;
+            }
         }
 
         for k in 0..count {
@@ -1578,7 +1667,7 @@ impl Tree {
     /// `clip`: the clipping ancestors' boxes, logical pixels.
     fn collect_input(&self, id: NodeId, clip: Option<Bounds>, out: &mut Vec<Rect>) {
         let Some(node) = self.nodes.get(id).filter(|n| !n.leaving) else { return };
-        let clips = node.paint.clip || node.scroll.any();
+        let clips = clips(node);
         let visible = clip.map_or(node.visual, |c| c.intersect(node.visual));
         if takes_input(node) {
             let v = visible;
@@ -1649,6 +1738,16 @@ impl Tree {
         self.nodes.get(id)
     }
 
+    /// The vertical offset the first viewport is going to.
+    #[cfg(test)]
+    pub(crate) fn scroll_target(&self) -> f32 {
+        let target = |n: &Node| match &n.content {
+            Content::Viewport(v) => Some(v.target.1),
+            _ => None,
+        };
+        self.nodes.values().find_map(target).unwrap_or(0.0)
+    }
+
     #[cfg(test)]
     pub(crate) fn contains(&self, id: NodeId) -> bool {
         self.nodes.contains_key(id)
@@ -1689,25 +1788,30 @@ fn takes_input(node: &Node) -> bool {
         || match &node.content {
             Content::Text(_) => true,
             Content::Image(c) => c.image.is_some(),
-            Content::Box | Content::Fragment => false,
+            Content::Box | Content::Fragment | Content::Viewport(_) => false,
         };
     let h = &node.handlers;
-    let handles =
-        h.on_click.is_some() || h.on_hover.is_some() || h.on_scroll.is_some() || node.scroll.any();
+    let handles = h.on_click.is_some()
+        || h.on_hover.is_some()
+        || h.on_scroll.is_some()
+        || matches!(node.content, Content::Viewport(_));
     (paints || handles) && !matches!(node.content, Content::Fragment)
 }
 
 /// The paint props that decide where nodes take input: whether a node
 /// paints (see [`takes_input`]), and where it and its children are.
-fn input_props(p: &Paint) -> (bool, bool, (f32, f32), (f32, f32), bool) {
-    (p.background.is_some(), p.border_width > 0.0, p.translate, p.scroll, p.clip)
+fn input_props(p: &Paint) -> (bool, bool, (f32, f32), bool) {
+    (p.background.is_some(), p.border_width > 0.0, p.translate, p.clip)
 }
 
 /// What `node`'s children inherit when it is painted with `ctx`.
 /// `node.visual` must be up to date (painting sets it before the children).
 fn child_ctx(node: &Node, ctx: PaintCtx, scale: f32) -> PaintCtx {
-    let (sx, sy) = scroll_offset(node);
-    let clip = if node.paint.clip || node.scroll.any() {
+    let (sx, sy) = match &node.content {
+        Content::Viewport(v) => v.offset(),
+        _ => (0.0, 0.0),
+    };
+    let clip = if clips(node) {
         // Snapped like the node's own box, so the clip edge and the box
         // edge are the same pixel.
         let own = snap(node.visual, scale).unwrap_or([0.0; 4]);
@@ -1729,14 +1833,10 @@ fn child_ctx(node: &Node, ctx: PaintCtx, scale: f32) -> PaintCtx {
     }
 }
 
-/// How far `node`'s children are scrolled: its offset on the axes it
-/// scrolls, within its range.
-fn scroll_offset(node: &Node) -> (f32, f32) {
-    let axis = |on: bool, v: f32, max: f32| if on { v.clamp(0.0, max) } else { 0.0 };
-    (
-        axis(node.scroll.x.is_some(), node.paint.scroll.0, node.scroll_max.0),
-        axis(node.scroll.y.is_some(), node.paint.scroll.1, node.scroll_max.1),
-    )
+/// Whether `node` draws its children only inside its box: it clips, or is
+/// a viewport.
+fn clips(node: &Node) -> bool {
+    node.paint.clip || matches!(node.content, Content::Viewport(_))
 }
 
 /// One display-list rebuild. Borrows the tree's parts separately so glyphs
@@ -1811,7 +1911,7 @@ fn emit(
 
     match &node.content {
         Content::Fragment => {}
-        Content::Box => {
+        Content::Box | Content::Viewport(_) => {
             if let Some(quad) = make_quad(&node.paint, visual, opacity, scale) {
                 out.push(quad);
             }
@@ -2059,7 +2159,7 @@ pub(crate) trait Slot: 'static {
 pub(crate) mod slot {
     use shellous_types::Rgba;
 
-    use super::{Content, Node, NodeId, Slot, Tree};
+    use super::{Axis, Content, Node, NodeId, Slot, Tree, Viewport};
     use crate::style::{Corners, Length};
 
     /// A tenth of a logical pixel: invisible even at 2x scale.
@@ -2109,6 +2209,14 @@ pub(crate) mod slot {
         };
     }
 
+    /// A viewport's prop; `None` on other nodes.
+    fn viewport<T>(node: &Node, get: impl FnOnce(&Viewport) -> T) -> Option<T> {
+        match &node.content {
+            Content::Viewport(v) => Some(get(v)),
+            _ => None,
+        }
+    }
+
     /// A text node's prop; `None` on other nodes.
     fn text<T>(node: &Node, get: impl FnOnce(&super::Text) -> T) -> Option<T> {
         match &node.content {
@@ -2130,8 +2238,11 @@ pub(crate) mod slot {
     paint_slot!(BorderColor, 6, UNIT, Rgba, |n| Some(n.paint.border_color), |p, v| p
         .border_color =
         v);
-    paint_slot!(ScrollX, 7, PX, f32, |n| Some(n.paint.scroll.0), |p, v| p.scroll.0 = v);
-    paint_slot!(ScrollY, 8, PX, f32, |n| Some(n.paint.scroll.1), |p, v| p.scroll.1 = v);
+    // A viewport's shown offset: moves its child, never relayouts.
+    slot!(ScrollX, 7, PX, f32, |n| viewport(n, |v| v.shown.0), |tree, id, v| tree
+        .set_scroll_shown(id, Axis::X, v));
+    slot!(ScrollY, 8, PX, f32, |n| viewport(n, |v| v.shown.1), |tree, id, v| tree
+        .set_scroll_shown(id, Axis::Y, v));
 
     // Text. A color change repaints; a size change relayouts.
     slot!(TextColor, 9, UNIT, Rgba, |n| text(n, |t| t.color), |tree, id, v| tree
