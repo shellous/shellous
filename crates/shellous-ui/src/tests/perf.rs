@@ -9,7 +9,7 @@ use super::*;
 
 static FONT: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../shellous/examples/assets/Satoshi-Regular.otf"
+    "/../shellous/examples/assets/VioletSans-Regular.otf"
 ));
 
 /// One 60 Hz frame.

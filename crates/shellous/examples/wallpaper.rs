@@ -39,7 +39,7 @@ use shellous::{
 };
 
 static FONT: &[u8] =
-    include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/assets/Satoshi-Regular.otf"));
+    include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/assets/VioletSans-Regular.otf"));
 
 const BASE: Rgba = Rgba::hex(0x1e1e2ef2);
 const SURFACE: Rgba = Rgba::hex(0x313244ff);

@@ -430,7 +430,7 @@ fn hex(v: u32) -> Rgba {
 }
 
 fn font() -> Font {
-    Font::from_static(include_bytes!("../../examples/assets/Satoshi-Regular.otf"))
+    Font::from_static(include_bytes!("../../examples/assets/VioletSans-Regular.otf"))
         .expect("bundled font")
 }
 
