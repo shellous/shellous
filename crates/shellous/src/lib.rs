@@ -55,6 +55,8 @@ pub use task::{Priority, Task, resource, resource_with, spawn_blocking, spawn_io
 pub use calloop;
 #[cfg(feature = "battery")]
 pub use shellous_battery as battery;
+#[cfg(feature = "clipboard")]
+pub use shellous_clipboard as clipboard;
 pub use shellous_compositor as compositor;
 pub use shellous_gfx as gfx;
 pub use shellous_ipc as ipc;
@@ -65,6 +67,11 @@ pub use shellous_wayland as wayland;
 
 #[cfg(feature = "battery")]
 pub use shellous_battery::{Battery, BatteryService, Status as BatteryStatus};
+#[cfg(feature = "clipboard")]
+pub use shellous_clipboard::{
+    Clipboard, ClipboardService, Content as ClipboardContent, Entry as ClipboardEntry,
+    EntryId as ClipboardEntryId,
+};
 pub use shellous_compositor::{
     Compositor, CompositorService, Monitor, Window, Workspace, WorkspaceId,
 };

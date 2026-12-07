@@ -19,6 +19,7 @@ shellous-compositor = { version = "0.1.0", path = "crates/shellous-compositor", 
 shellous-service    = { version = "0.1.0", path = "crates/shellous-service" }
 shellous-battery    = { version = "0.1.0", path = "crates/shellous-battery" }
 shellous-ipc        = { version = "0.1.0", path = "crates/shellous-ipc" }
+shellous-clipboard  = { version = "0.1.0", path = "crates/shellous-clipboard" }
 
 # event loop
 calloop = "0.14.5"

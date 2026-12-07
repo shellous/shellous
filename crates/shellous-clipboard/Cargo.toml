@@ -1,0 +1,21 @@
+[package]
+name = "shellous-clipboard"
+description = "Clipboard history as signals on Wayland, through the data-control protocol: what was copied, and copying it again."
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+shellous-reactive.workspace     = true
+shellous-service.workspace      = true
+calloop.workspace               = true
+wayland-client.workspace        = true
+wayland-protocols.workspace     = true
+wayland-protocols-wlr.workspace = true
+rustix                          = { workspace = true, features = ["pipe"] }
+thiserror.workspace             = true
+tracing.workspace               = true
+
+[lints]
+workspace = true

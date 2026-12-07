@@ -1,17 +1,19 @@
 [package]
 name = "shellous"
 description = "A framework for building Wayland shells in Rust."
-version = "0.3.0"
+version = "0.3.1"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
 [features]
-default = ["logging", "battery", "hyprland"]
+default = ["logging", "battery", "clipboard", "hyprland"]
 # Ready-made log output (`shellous::logging::init`). Turn off to install your own subscriber.
 logging = ["dep:tracing-subscriber"]
 # Battery service (`BatteryService`): sysfs + kernel uevents.
 battery = ["dep:shellous-battery"]
+# Clipboard history service (`ClipboardService`): the data-control protocol.
+clipboard = ["dep:shellous-clipboard"]
 # Hyprland extras: the compositor service backend, and actions offered as
 # Hyprland global shortcuts. Without it, actions still work through
 # `shellous msg` on every compositor.
@@ -26,6 +28,7 @@ shellous-compositor.workspace = true
 shellous-service.workspace   = true
 shellous-image               = { workspace = true, features = ["decode"] }
 shellous-battery             = { workspace = true, optional = true }
+shellous-clipboard           = { workspace = true, optional = true }
 shellous-ipc                 = { workspace = true, features = ["server"] }
 calloop.workspace            = true
 slotmap.workspace            = true
@@ -53,3 +56,7 @@ required-features = ["logging", "battery"]
 [[example]]
 name = "wallpaper"
 required-features = ["logging"]
+
+[[example]]
+name = "clipboard"
+required-features = ["logging", "clipboard"]

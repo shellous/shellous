@@ -594,13 +594,14 @@ dependencies = [
 
 [[package]]
 name = "shellous"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "calloop",
  "chrono",
  "image",
  "libc",
  "shellous-battery",
+ "shellous-clipboard",
  "shellous-compositor",
  "shellous-gfx",
  "shellous-image",
@@ -625,6 +626,21 @@ dependencies = [
  "shellous-service",
  "thiserror",
  "tracing",
+]
+
+[[package]]
+name = "shellous-clipboard"
+version = "0.1.0"
+dependencies = [
+ "calloop",
+ "rustix",
+ "shellous-reactive",
+ "shellous-service",
+ "thiserror",
+ "tracing",
+ "wayland-client",
+ "wayland-protocols",
+ "wayland-protocols-wlr",
 ]
 
 [[package]]

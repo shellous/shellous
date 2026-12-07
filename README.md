@@ -78,7 +78,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | Input | Click, hover, keyboard (xkb), wheel and kinetic touchpad scrolling, visibility callbacks |
 | Text and images | Shaping and kerning (swash), a shared glyph atlas; JPEG, PNG and WebP decoded at display size |
 | Background work | `spawn_blocking` and `resource` on a small worker pool, cancelled with their scope |
-| Services | Compositor state (Hyprland backend) and battery (sysfs + uevents), as signals |
+| Services | Compositor state (Hyprland backend), battery (sysfs + uevents) and clipboard history (data-control), as signals |
 | IPC | A socket per shell and the `shellous msg` / `shellous list` command for key bindings |
 
 ## Getting started
@@ -110,6 +110,7 @@ The [quick start](https://shellous.github.io/start/quick-start/) builds a bar wi
 | --- | --- | --- |
 | `logging` | yes | `shellous::logging::init()`, with levels from `SHELLOUS_LOG` (e.g. `SHELLOUS_LOG=debug`) |
 | `battery` | yes | The battery service (`BatteryService`) |
+| `clipboard` | yes | The clipboard history service (`ClipboardService`) |
 | `hyprland` | yes | The Hyprland backend of the compositor service, and actions offered as Hyprland global shortcuts |
 
 ```toml
@@ -137,9 +138,10 @@ On Hyprland (with the `hyprland` feature), each action is also a global shortcut
 ```sh
 cargo run --example bar        # workspaces, window title, clock and battery on every monitor
 cargo run --example wallpaper  # wallpapers from ~/wallpapers, with a keyboard-driven picker
+cargo run --example clipboard  # clipboard history in a popup, to copy something again
 ```
 
-Both are walked through in the [documentation](https://shellous.github.io/examples/bar/).
+The bar and the wallpapers are walked through in the [documentation](https://shellous.github.io/examples/bar/).
 
 ## Crates
 
@@ -156,6 +158,7 @@ Both are walked through in the [documentation](https://shellous.github.io/exampl
 | [`shellous-service`](https://docs.rs/shellous-service) | The `Service` trait |
 | [`shellous-compositor`](https://docs.rs/shellous-compositor) | Workspaces, monitors and the focused window, as signals |
 | [`shellous-battery`](https://docs.rs/shellous-battery) | Battery state from sysfs and kernel uevents |
+| [`shellous-clipboard`](https://docs.rs/shellous-clipboard) | Clipboard history through the data-control protocol |
 | [`shellous-ipc`](https://docs.rs/shellous-ipc) | The per-shell socket and the `shellous` command |
 
 How they fit together is described in [Architecture](https://shellous.github.io/architecture/overview/).
