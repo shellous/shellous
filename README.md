@@ -90,7 +90,7 @@ cargo add shellous
 You need:
 
 - **Rust 1.88 or newer** (edition 2024).
-- **A compositor with `zwlr_layer_shell_v1`** for bars and panels.
+- **A compositor with `zwlr_layer_shell_v1`** for bars and panels, and `ext-data-control-v1` or `zwlr_data_control_manager_v1` for the clipboard service.
 - **System libraries:** `libwayland-client` (linked at build time, found with `pkg-config`), `libEGL.so.1` from glvnd with a Mesa or NVIDIA driver, and optionally `libxkbcommon.so.0` for keymaps. The last two are loaded at runtime.
 
 | Distribution | Packages |
@@ -114,7 +114,7 @@ The [quick start](https://shellous.github.io/start/quick-start/) builds a bar wi
 | `hyprland` | yes | The Hyprland backend of the compositor service, and actions offered as Hyprland global shortcuts |
 
 ```toml
-shellous = { version = "0.1", default-features = false }
+shellous = { version = "0.3", default-features = false }
 ```
 
 ### Binding keys to your shell
@@ -141,7 +141,7 @@ cargo run --example wallpaper  # wallpapers from ~/wallpapers, with a keyboard-d
 cargo run --example clipboard  # clipboard history in a popup, to copy something again
 ```
 
-The bar and the wallpapers are walked through in the [documentation](https://shellous.github.io/examples/bar/).
+The bar, the wallpapers and the clipboard history are walked through in the [documentation](https://shellous.github.io/examples/bar/).
 
 ## Crates
 
