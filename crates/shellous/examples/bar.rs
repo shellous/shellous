@@ -14,7 +14,9 @@
 //!   boundary and sets a signal, so only the clock's text is laid out and
 //!   redrawn.
 //! - **Battery** on the right: a gauge and the charge, from the battery
-//!   service (sysfs and kernel uevents). Hidden without a battery.
+//!   service (sysfs and kernel uevents): green while charging or full, blue
+//!   when plugged in but held from charging (a charge limit), red at 15% or
+//!   below. Hidden without a battery.
 //!
 //! Values say themselves how they animate (`.spring()`, `.animate(...)`).
 //! Each change updates only the props bound to it, and only the changed
@@ -143,6 +145,7 @@ fn battery(battery: Battery) -> impl View {
     // Only crossing a threshold or a status change recolors.
     let color = memo(move || match status.get() {
         BatteryStatus::Charging | BatteryStatus::Full => GREEN,
+        BatteryStatus::NotCharging => ACCENT,
         _ if percent.get() <= 15 => RED,
         _ => TEXT,
     });
