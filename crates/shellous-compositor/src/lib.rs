@@ -54,6 +54,12 @@ pub enum CompositorError {
     Loop(calloop::Error),
 }
 
+impl<S> From<calloop::InsertError<S>> for CompositorError {
+    fn from(e: calloop::InsertError<S>) -> Self {
+        Self::Loop(e.error)
+    }
+}
+
 const BACKENDS: &[&str] = &[
     #[cfg(feature = "hyprland")]
     "hyprland",
@@ -81,7 +87,7 @@ impl Service for CompositorService {
     ) -> Result<Compositor, CompositorError> {
         let (compositor, source) = connect()?;
         // The source batches its own signal writes.
-        handle.insert_source(source, |(), (), _| {}).map_err(|e| CompositorError::Loop(e.error))?;
+        handle.insert_source(source, |(), (), _| {})?;
         tracing::info!(backend = compositor.backend_name(), "compositor service started");
         Ok(compositor)
     }

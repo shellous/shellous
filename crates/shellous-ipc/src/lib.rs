@@ -148,17 +148,19 @@ impl Reply {
     }
 }
 
-/// Whether `name` works as an action name or app id: 1-64 ASCII letters,
-/// digits, `.`, `_` or `-`, starting with a letter or digit. Safe in file
-/// names, shell commands and compositor configs (no `:` or spaces).
-pub fn is_valid_name(name: &str) -> bool {
+/// Whether `name` works as an action name or app id; see [`validate_name`].
+pub(crate) fn is_valid_name(name: &str) -> bool {
     let mut chars = name.chars();
     chars.next().is_some_and(|c| c.is_ascii_alphanumeric())
         && name.len() <= 64
         && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
-/// Errors with [`IpcError::InvalidName`] unless `name` [is valid](is_valid_name).
+/// Checks that `name` works as an action name or app id: 1-64 ASCII
+/// letters, digits, `.`, `_` or `-`, starting with a letter or digit. Safe in
+/// file names, shell commands and compositor configs (no `:` or spaces).
+///
+/// Errors with [`IpcError::InvalidName`] otherwise.
 pub fn validate_name(name: &str) -> Result<(), IpcError> {
     if is_valid_name(name) { Ok(()) } else { Err(IpcError::InvalidName(name.to_owned())) }
 }

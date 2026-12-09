@@ -1,7 +1,7 @@
 [package]
 name = "shellous-reactive"
 description = "A fine-grained reactive runtime with signals, memos, effects, and automatic dependency tracking."
-version = "0.1.0"
+version = "0.1.1"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true

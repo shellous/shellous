@@ -16,6 +16,13 @@ pub fn create_root<R>(f: impl FnOnce() -> R) -> (R, Owner) {
     (result, Owner { id })
 }
 
+/// Runs `f` with no owner: what it creates is not disposed with the current
+/// scope and lives until disposed by hand, normally as long as the process.
+/// For state that outlives any view, such as a service's signals.
+pub fn detached<R>(f: impl FnOnce() -> R) -> R {
+    runtime::with_owner(None, f)
+}
+
 impl Owner {
     /// The owner new nodes currently attach to, if any.
     pub fn current() -> Option<Self> {

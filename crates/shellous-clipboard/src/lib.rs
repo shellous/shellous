@@ -52,7 +52,7 @@ use std::sync::Arc;
 use calloop::generic::Generic;
 use calloop::{Interest, LoopHandle, Mode, PostAction};
 use rustix::pipe::{PipeFlags, pipe_with};
-use shellous_reactive::{ReadSignal, Signal, batch, create_root, signal};
+use shellous_reactive::{ReadSignal, Signal, StoredValue, batch, detached, signal};
 use shellous_service::Service;
 use thiserror::Error;
 use wayland_client::backend::{ObjectId, WaylandError};
@@ -78,11 +78,19 @@ pub enum ClipboardError {
     #[error("the compositor has no seat")]
     NoSeat,
 
-    #[error("the compositor offers no clipboard access (ext-data-control-v1 or wlr-data-control-unstable-v1)")]
+    #[error(
+        "the compositor offers no clipboard access (ext-data-control-v1 or wlr-data-control-unstable-v1)"
+    )]
     Unsupported,
 
     #[error("event loop: {0}")]
     Loop(calloop::Error),
+}
+
+impl<S> From<calloop::InsertError<S>> for ClipboardError {
+    fn from(e: calloop::InsertError<S>) -> Self {
+        Self::Loop(e.error)
+    }
 }
 
 /// The clipboard history service: what to record, and how much to keep.
@@ -153,7 +161,7 @@ impl Service for ClipboardService {
 
         // Owned by no scope: the history lives as long as the process, like
         // the sources that update it.
-        let (history, _root) = create_root(|| signal(Vec::<Entry>::new()));
+        let history = detached(|| signal(Vec::<Entry>::new()));
         let shared = Rc::new(Shared {
             connection,
             qh,
@@ -174,20 +182,18 @@ impl Service for ClipboardService {
 
         let fd = shared.connection.as_fd().try_clone_to_owned().map_err(|e| wayland(&e))?;
         let on_events = Rc::clone(&shared);
-        handle
-            .insert_source(Generic::new(fd, Interest::READ, Mode::Level), move |_, _, _| {
-                match on_events.read_and_dispatch() {
-                    Ok(()) => Ok(PostAction::Continue),
-                    Err(error) => {
-                        tracing::error!(%error, "clipboard: lost the compositor connection");
-                        Ok(PostAction::Remove)
-                    }
+        handle.insert_source(Generic::new(fd, Interest::READ, Mode::Level), move |_, _, _| {
+            match on_events.read_and_dispatch() {
+                Ok(()) => Ok(PostAction::Continue),
+                Err(error) => {
+                    tracing::error!(%error, "clipboard: lost the compositor connection");
+                    Ok(PostAction::Remove)
                 }
-            })
-            .map_err(|e| ClipboardError::Loop(e.error))?;
+            }
+        })?;
         // Events from the roundtrip above, the current clipboard included.
         shared.handle();
-        Ok(Clipboard { history: history.read_only(), shared: create_root(|| signal(shared)).0 })
+        Ok(Clipboard { history, shared: detached(|| StoredValue::new(shared)) })
     }
 }
 
@@ -364,8 +370,8 @@ impl Shared {
 /// can capture it freely.
 #[derive(Clone, Copy)]
 pub struct Clipboard {
-    history: ReadSignal<Vec<Entry>>,
-    shared: Signal<Rc<Shared>>,
+    history: Signal<Vec<Entry>>,
+    shared: StoredValue<Rc<Shared>>,
 }
 
 impl fmt::Debug for Clipboard {
@@ -380,22 +386,22 @@ impl Clipboard {
     /// (by any client), and on [`copy`](Self::copy), [`remove`](Self::remove)
     /// and [`clear`](Self::clear).
     pub fn history(&self) -> ReadSignal<Vec<Entry>> {
-        self.history
+        self.history.read_only()
     }
 
     /// Puts entry `id` back on the clipboard, ready to paste, and moves it
     /// to the top of the history. Nothing happens if it is gone.
     pub fn copy(&self, id: EntryId) {
-        self.shared.with_untracked(|s| s.copy(id));
+        self.shared.with(|s| s.copy(id));
     }
 
     /// Forgets entry `id`. What is on the clipboard stays there.
     pub fn remove(&self, id: EntryId) {
-        self.shared.with_untracked(|s| s.history.update(|h| h.retain(|e| e.id != id)));
+        self.history.update(|h| h.retain(|e| e.id != id));
     }
 
     /// Forgets every entry. What is on the clipboard stays there.
     pub fn clear(&self) {
-        self.shared.with_untracked(|s| s.history.set(Vec::new()));
+        self.history.set(Vec::new());
     }
 }

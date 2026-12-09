@@ -298,7 +298,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             match args.first().map(String::as_str) {
                 Some("next") => step(current, 1),
                 Some("prev") => step(current, -1),
-                _ => picker_open.update(|open| *open = !*open),
+                _ => picker_open.toggle(),
             }
         })
         .run()?;

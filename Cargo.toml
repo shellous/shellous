@@ -11,14 +11,14 @@ repository = "https://github.com/shellous/shellous"
 shellous-wayland    = { version = "0.1.0", path = "crates/shellous-wayland", default-features = false }
 shellous-gfx        = { version = "0.1.1", path = "crates/shellous-gfx" }
 shellous-types      = { version = "0.1.0", path = "crates/shellous-types" }
-shellous-reactive   = { version = "0.1.0", path = "crates/shellous-reactive" }
+shellous-reactive   = { version = "0.1.1", path = "crates/shellous-reactive" }
 shellous-ui         = { version = "0.3.0", path = "crates/shellous-ui" }
 shellous-text       = { version = "0.1.0", path = "crates/shellous-text" }
 shellous-image      = { version = "0.1.0", path = "crates/shellous-image", default-features = false }
 shellous-compositor = { version = "0.1.0", path = "crates/shellous-compositor", default-features = false }
 shellous-service    = { version = "0.1.0", path = "crates/shellous-service" }
 shellous-battery    = { version = "0.1.0", path = "crates/shellous-battery" }
-shellous-ipc        = { version = "0.1.0", path = "crates/shellous-ipc" }
+shellous-ipc        = { version = "0.2.0", path = "crates/shellous-ipc" }
 shellous-clipboard  = { version = "0.1.0", path = "crates/shellous-clipboard" }
 
 # event loop
@@ -52,8 +52,8 @@ jpeg-decoder = { version = "0.3.2", default-features = false }
 
 # utilities
 # compositor IPC (Hyprland JSON replies)
-serde              = { version = "1.0.229", features = ["derive"] }
-serde_json         = "1.0.151"
+serde              = { version = "1", features = ["derive"] }
+serde_json         = "1"
 # fast hashing for internal keys (glyph cache, display-list change detection)
 rustc-hash         = "2"
 slotmap            = "1.1.1"

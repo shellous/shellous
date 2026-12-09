@@ -1,7 +1,7 @@
 [package]
 name = "shellous"
 description = "A framework for building Wayland shells in Rust."
-version = "0.3.1"
+version = "0.4.0"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true

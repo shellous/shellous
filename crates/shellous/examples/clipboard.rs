@@ -28,8 +28,9 @@
 use std::error::Error;
 use std::sync::Arc;
 
+use shellous::clipboard::{Content, Entry};
 use shellous::prelude::*;
-use shellous::{Clipboard, ClipboardContent, ClipboardEntry, ClipboardService};
+use shellous::{Clipboard, ClipboardService};
 
 static FONT: &[u8] =
     include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/assets/VioletSans-Regular.otf"));
@@ -99,7 +100,7 @@ fn popup(clipboard: Clipboard, open: Signal<bool>) -> impl View {
 
     let entries = each(
         history,
-        |entry: &ClipboardEntry| entry.id(),
+        |entry: &Entry| entry.id(),
         move |entry| row_view(entry, history, selected, clipboard, open),
     );
 
@@ -129,8 +130,8 @@ fn popup(clipboard: Clipboard, open: Signal<bool>) -> impl View {
 /// One entry: its text on one line, or a thumbnail of the image. Highlighted
 /// when selected or hovered; a click copies it.
 fn row_view(
-    entry: ReadSignal<ClipboardEntry>,
-    history: ReadSignal<Vec<ClipboardEntry>>,
+    entry: ReadSignal<Entry>,
+    history: ReadSignal<Vec<Entry>>,
     selected: Signal<usize>,
     clipboard: Clipboard,
     open: Signal<bool>,
@@ -147,10 +148,10 @@ fn row_view(
     };
 
     let body = match &content {
-        ClipboardContent::Text(text_) => {
+        Content::Text(text_) => {
             text(preview(text_)).font_size(13).color(TEXT).height(TEXT_ROW - 16.0)
         }
-        ClipboardContent::Image { bytes, .. } => row()
+        Content::Image { bytes, .. } => row()
             .align(Align::Center)
             .gap(12)
             .child(thumbnail(Arc::clone(bytes)))
@@ -208,7 +209,7 @@ fn preview(text: &str) -> String {
 }
 
 /// "PNG · 240 KB"
-fn describe(content: &ClipboardContent) -> String {
+fn describe(content: &Content) -> String {
     let kind = content.mime().trim_start_matches("image/").to_uppercase();
     let kb = content.len().div_ceil(1024);
     if kb < 1024 {
@@ -221,7 +222,7 @@ fn describe(content: &ClipboardContent) -> String {
 fn main() -> Result<(), Box<dyn Error>> {
     shellous::logging::init();
     set_default_font(Font::from_static(FONT)?);
-    let mut app = App::new()?;
+    let app = App::new()?;
     let clipboard = app.service(ClipboardService::default())?;
     let open = signal(false);
 
@@ -239,9 +240,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     .action("clipboard", "Open or close the clipboard history", move |args| {
         match args.first().map(String::as_str) {
             Some("clear") => clipboard.clear(),
-            _ => open.update(|open| *open = !*open),
+            _ => open.toggle(),
         }
     })
     .run()?;
+
     Ok(())
 }
