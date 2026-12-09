@@ -596,3 +596,36 @@ fn batched_writes_call_subscriber_once() {
     batch(|| (1..=100).for_each(|i| s.set(i)));
     assert_eq!(calls.get(), 2, "initial + one for the whole batch");
 }
+
+#[test]
+fn detached_outlives_the_current_owner() {
+    let ((inner, nested), owner) = create_root(|| (detached(|| signal(1)), signal(2)));
+    owner.dispose();
+    assert!(!nested.is_alive());
+    assert!(inner.is_alive());
+    assert_eq!(inner.get(), 1);
+}
+
+#[test]
+fn stored_value_is_not_tracked() {
+    let stored = StoredValue::new(5);
+    let runs = counter();
+    effect({
+        let runs = Rc::clone(&runs);
+        move || {
+            stored.with(|_| ());
+            runs.set(runs.get() + 1);
+        }
+    });
+    assert_eq!(stored.get(), 5);
+    assert_eq!(runs.get(), 1);
+}
+
+#[test]
+fn toggle_flips_a_bool() {
+    let open = signal(false);
+    open.toggle();
+    assert!(open.get());
+    open.toggle();
+    assert!(!open.get());
+}

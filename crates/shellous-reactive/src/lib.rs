@@ -25,14 +25,16 @@ mod owner;
 mod prop;
 mod runtime;
 mod signal;
+mod stored;
 
 pub use binding::{Binding, GraphStats, graph_stats};
 pub use effect::{Effect, effect};
 pub use memo::{Memo, memo};
 pub use observer::Observer;
-pub use owner::{Owner, batch, create_root, on_cleanup, untrack};
+pub use owner::{Owner, batch, create_root, detached, on_cleanup, untrack};
 pub use prop::{FnMarker, IntoProp, Prop, ReactiveMarker, StaticMarker};
 pub use signal::{ReadSignal, Signal, signal};
+pub use stored::StoredValue;
 
 #[cfg(test)]
 mod tests;

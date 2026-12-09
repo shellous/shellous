@@ -825,7 +825,7 @@ fn sync_regions(
 pub struct App<D: 'static = ()> {
     event_loop: EventLoop<'static, State<D>>,
     /// Handles of started services, by service type.
-    services: HashMap<TypeId, Box<dyn Any>>,
+    services: RefCell<HashMap<TypeId, Box<dyn Any>>>,
     state: State<D>,
 }
 
@@ -885,7 +885,7 @@ impl<D: 'static> App<D> {
             handle: event_loop.handle(),
             repeat: KeyRepeat::default(),
         };
-        Ok(Self { event_loop, services: HashMap::new(), state })
+        Ok(Self { event_loop, services: RefCell::default(), state })
     }
 
     /// Called for every Wayland event, after the shell handled its part
@@ -1039,7 +1039,7 @@ impl<D: 'static> App<D> {
     /// # use shellous::{App, signal};
     /// let launcher = signal(false);
     /// App::new()?
-    ///     .action("launcher", "Open or close the launcher", move |_| launcher.update(|open| *open = !*open))
+    ///     .action("launcher", "Open or close the launcher", move |_| launcher.toggle())
     ///     .run()?;
     /// # Ok::<(), shellous::Error>(())
     /// ```
@@ -1105,7 +1105,7 @@ impl<D: 'static> App<D> {
     ///
     /// ```no_run
     /// # use shellous::{App, BatteryService, CompositorService, text};
-    /// let mut app = App::new()?;
+    /// let app = App::new()?;
     /// let wm = app.service(CompositorService)?;
     /// let battery = app.service(BatteryService::default())?;
     /// let title = move || wm.active_window().with(|w| w.as_ref().map(|w| w.title.clone()).unwrap_or_default());
@@ -1113,15 +1113,16 @@ impl<D: 'static> App<D> {
     /// let _level = text(move || format!("{}%", battery.percent().get()));
     /// # Ok::<(), shellous::Error>(())
     /// ```
-    pub fn service<S: Service>(&mut self, service: S) -> Result<S::Handle, Error> {
+    pub fn service<S: Service>(&self, service: S) -> Result<S::Handle, Error> {
         let id = TypeId::of::<S>();
-        if let Some(handle) = self.services.get(&id).and_then(|h| h.downcast_ref::<S::Handle>()) {
-            return Ok(handle.clone());
+        let started = self.services.borrow().get(&id).and_then(|h| h.downcast_ref().cloned());
+        if let Some(handle) = started {
+            return Ok(handle);
         }
         let handle = service
             .start(&self.event_loop.handle())
             .map_err(|e| Error::Service { name: S::NAME, source: Box::new(e) })?;
-        self.services.insert(id, Box::new(handle.clone()));
+        self.services.borrow_mut().insert(id, Box::new(handle.clone()));
         Ok(handle)
     }
 

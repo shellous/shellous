@@ -65,20 +65,18 @@ pub use shellous_service as service;
 pub use shellous_ui as ui;
 pub use shellous_wayland as wayland;
 
+// Services: the service and its handle here, the data they carry in the
+// service's module (`battery::Status`, `clipboard::Entry`,
+// `compositor::Workspace`).
 #[cfg(feature = "battery")]
-pub use shellous_battery::{Battery, BatteryService, Status as BatteryStatus};
+pub use shellous_battery::{Battery, BatteryService};
 #[cfg(feature = "clipboard")]
-pub use shellous_clipboard::{
-    Clipboard, ClipboardService, Content as ClipboardContent, Entry as ClipboardEntry,
-    EntryId as ClipboardEntryId,
-};
-pub use shellous_compositor::{
-    Compositor, CompositorService, Monitor, Window, Workspace, WorkspaceId,
-};
+pub use shellous_clipboard::{Clipboard, ClipboardService};
+pub use shellous_compositor::{Compositor, CompositorService};
 pub use shellous_image::{Fit, Image, ImageError};
 pub use shellous_reactive::{
-    Binding, Effect, Memo, Observer, Owner, ReadSignal, Signal, batch, create_root, effect, memo,
-    on_cleanup, signal, untrack,
+    Binding, Effect, Memo, Observer, Owner, ReadSignal, Signal, StoredValue, batch, create_root,
+    detached, effect, memo, on_cleanup, signal, untrack,
 };
 pub use shellous_service::Service;
 pub use shellous_ui::{
@@ -111,10 +109,10 @@ pub mod prelude {
         Align, AlignSelf, Animate, Animated, App, Corner, Corners, Easing, Element, Fit, Font,
         Image, Insets, IntoBind, Justify, KeyEvent, KeyState, KeyboardInteractivity, Keysym, Layer,
         LayerAnchor, LayerConfig, Length, Look, Margin, Memo, Modifiers, OutputInfo, Priority,
-        ReadSignal, Rgba, Scroll, ScrollEvent, ScrollHandle, Signal, Size, Spring, Task,
-        ToplevelConfig, Transition, View, Visible, animated, batch, column, each, effect, either,
-        fill, fillet, fit, image, image_file, keyed, look, memo, motion, on_cleanup, pct, rect,
-        resource, resource_with, row, scroll_x, scroll_xy, scroll_y, set_default_font, show,
+        ReadSignal, Rgba, Scroll, ScrollEvent, ScrollHandle, Signal, Size, Spring, StoredValue,
+        Task, ToplevelConfig, Transition, View, Visible, animated, batch, column, each, effect,
+        either, fill, fillet, fit, image, image_file, keyed, look, memo, motion, on_cleanup, pct,
+        rect, resource, resource_with, row, scroll_x, scroll_xy, scroll_y, set_default_font, show,
         signal, spacer, spawn_blocking, spawn_io, text, untrack, zstack,
     };
 }

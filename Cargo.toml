@@ -11,14 +11,14 @@ repository = "https://github.com/shellous/shellous"
 shellous-wayland    = { version = "0.1.0", path = "crates/shellous-wayland", default-features = false }
 shellous-gfx        = { version = "0.1.1", path = "crates/shellous-gfx" }
 shellous-types      = { version = "0.1.0", path = "crates/shellous-types" }
-shellous-reactive   = { version = "0.1.0", path = "crates/shellous-reactive" }
+shellous-reactive   = { version = "0.1.1", path = "crates/shellous-reactive" }
 shellous-ui         = { version = "0.3.0", path = "crates/shellous-ui" }
 shellous-text       = { version = "0.1.0", path = "crates/shellous-text" }
 shellous-image      = { version = "0.1.0", path = "crates/shellous-image", default-features = false }
 shellous-compositor = { version = "0.1.0", path = "crates/shellous-compositor", default-features = false }
 shellous-service    = { version = "0.1.0", path = "crates/shellous-service" }
 shellous-battery    = { version = "0.1.0", path = "crates/shellous-battery" }
-shellous-ipc        = { version = "0.1.0", path = "crates/shellous-ipc" }
+shellous-ipc        = { version = "0.2.0", path = "crates/shellous-ipc" }
 shellous-clipboard  = { version = "0.1.0", path = "crates/shellous-clipboard" }
 
 # event loop

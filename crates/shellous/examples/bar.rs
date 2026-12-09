@@ -29,11 +29,11 @@ use std::error::Error;
 use std::time::Duration;
 
 use chrono::{Local, Timelike};
+use shellous::battery::Status;
 use shellous::calloop::timer::{TimeoutAction, Timer};
+use shellous::compositor::{Workspace, WorkspaceId};
 use shellous::prelude::*;
-use shellous::{
-    Battery, BatteryService, BatteryStatus, Compositor, CompositorService, Workspace, WorkspaceId,
-};
+use shellous::{Battery, BatteryService, Compositor, CompositorService};
 
 const BAR_HEIGHT: u32 = 32;
 /// Panel corner radius, and the size of the fillets joining panels to the
@@ -144,8 +144,8 @@ fn battery(battery: Battery) -> impl View {
     let (percent, status) = (battery.percent(), battery.status());
     // Only crossing a threshold or a status change recolors.
     let color = memo(move || match status.get() {
-        BatteryStatus::Charging | BatteryStatus::Full => GREEN,
-        BatteryStatus::NotCharging => ACCENT,
+        Status::Charging | Status::Full => GREEN,
+        Status::NotCharging => ACCENT,
         _ if percent.get() <= 15 => RED,
         _ => TEXT,
     });
@@ -259,7 +259,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (now, until_next) = clock_now();
     let clock = signal(now);
 
-    let mut app = App::new()?;
+    let app = App::new()?;
     // Workspaces and the window title need the compositor service; without
     // it the bar shows the clock and battery only.
     let wm = app
@@ -271,7 +271,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         .inspect_err(|error| tracing::warn!(%error, "no battery"))
         .ok();
 
-    let app = app.per_output(
+    // Wakes once a minute, on the minute: no polling.
+    app.insert_source(Timer::from_duration(until_next), move |_, _, _, _| {
+        let (now, until_next) = clock_now();
+        tracing::debug!(time = %now, "clock tick");
+        clock.set(now);
+        TimeoutAction::ToDuration(until_next)
+    })?;
+
+    app.per_output(
         |output| {
             tracing::info!(name = ?output.name, "creating bar");
             LayerConfig::builder("shellous-bar")
@@ -284,16 +292,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .exclusive_zone(BAR_HEIGHT as i32)
         },
         move |output| bar(output, clock, wm, power),
-    );
+    )
+    .run()?;
 
-    // Wakes once a minute, on the minute: no polling.
-    app.insert_source(Timer::from_duration(until_next), move |_, _, _, _| {
-        let (now, until_next) = clock_now();
-        tracing::debug!(time = %now, "clock tick");
-        clock.set(now);
-        TimeoutAction::ToDuration(until_next)
-    })?;
-
-    app.run()?;
     Ok(())
 }

@@ -29,7 +29,7 @@ use std::time::Duration;
 use calloop::generic::Generic;
 use calloop::timer::{TimeoutAction, Timer};
 use calloop::{Interest, LoopHandle, Mode, PostAction};
-use shellous_reactive::{ReadSignal, Signal, batch, create_root, signal};
+use shellous_reactive::{ReadSignal, Signal, batch, detached, signal};
 use shellous_service::Service;
 use thiserror::Error;
 
@@ -54,6 +54,12 @@ pub enum Status {
 pub enum BatteryError {
     #[error("event loop: {0}")]
     Loop(calloop::Error),
+}
+
+impl<S> From<calloop::InsertError<S>> for BatteryError {
+    fn from(e: calloop::InsertError<S>) -> Self {
+        Self::Loop(e.error)
+    }
 }
 
 /// The battery service: where to read and how often to recheck the level.
@@ -105,14 +111,12 @@ impl Service for BatteryService {
                 let watch = Rc::clone(&watch);
                 let mut buf = vec![0u8; 8192];
                 let source = Generic::new(fd, Interest::READ, Mode::Level);
-                handle
-                    .insert_source(source, move |_, fd, _| {
-                        if uevent::drain(fd, &mut buf)? {
-                            watch.update();
-                        }
-                        Ok(PostAction::Continue)
-                    })
-                    .map_err(|e| BatteryError::Loop(e.error))?;
+                handle.insert_source(source, move |_, fd, _| {
+                    if uevent::drain(fd, &mut buf)? {
+                        watch.update();
+                    }
+                    Ok(PostAction::Continue)
+                })?;
             }
             // Containers and sandboxes may refuse netlink; the timer still
             // reads the level, plugging in shows up late.
@@ -122,12 +126,10 @@ impl Service for BatteryService {
         }
 
         if let Some(every) = self.refresh {
-            handle
-                .insert_source(Timer::from_duration(every), move |_, (), _| {
-                    watch.update();
-                    TimeoutAction::ToDuration(every)
-                })
-                .map_err(|e| BatteryError::Loop(e.error))?;
+            handle.insert_source(Timer::from_duration(every), move |_, (), _| {
+                watch.update();
+                TimeoutAction::ToDuration(every)
+            })?;
         }
         Ok(battery)
     }
@@ -162,14 +164,13 @@ impl Battery {
     fn new(s: Snapshot) -> Self {
         // Not owned by the current scope: the state lives as long as the
         // process, like the sources that update it.
-        let (battery, _root) = create_root(|| Self {
+        detached(|| Self {
             present: signal(s.present),
             percent: signal(s.percent),
             status: signal(s.status),
             on_ac: signal(s.on_ac),
             time_left: signal(s.time_left),
-        });
-        battery
+        })
     }
 
     fn set(&self, s: Snapshot) {

@@ -122,6 +122,13 @@ impl<T: 'static> Signal<T> {
     }
 }
 
+impl Signal<bool> {
+    /// Flips the value and notifies subscribers.
+    pub fn toggle(&self) {
+        self.update(|v| *v = !*v);
+    }
+}
+
 impl<T: 'static> Clone for Signal<T> {
     fn clone(&self) -> Self {
         *self

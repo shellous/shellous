@@ -3,7 +3,7 @@
 use std::fmt;
 use std::rc::Rc;
 
-use shellous_reactive::{Memo, ReadSignal, Signal, create_root, memo, signal};
+use shellous_reactive::{Memo, ReadSignal, Signal, StoredValue, detached, memo, signal};
 
 use crate::CompositorError;
 
@@ -35,7 +35,7 @@ pub struct Monitor {
 }
 
 /// The focused window.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Window {
     /// Compositor-specific window handle.
     pub address: u64,
@@ -64,7 +64,7 @@ pub struct Compositor {
     workspaces: Signal<Vec<Workspace>>,
     monitors: Signal<Vec<Monitor>>,
     active_window: Signal<Option<Window>>,
-    backend: Signal<Rc<dyn Backend>>,
+    backend: StoredValue<Rc<dyn Backend>>,
 }
 
 impl fmt::Debug for Compositor {
@@ -81,11 +81,11 @@ impl Compositor {
         let backend: Rc<dyn Backend> = Rc::new(backend);
         // Not owned by whatever scope is current: the state lives as long as
         // the process, whichever view first asked for it.
-        let (compositor, _root) = create_root(|| Self {
+        let compositor = detached(|| Self {
             workspaces: signal(Vec::new()),
             monitors: signal(Vec::new()),
             active_window: signal(None),
-            backend: signal(backend),
+            backend: StoredValue::new(backend),
         });
         (compositor, Store(compositor))
     }
@@ -125,14 +125,14 @@ impl Compositor {
     /// Asks the compositor to show workspace `id`. Failures are logged; the
     /// state signals change when the compositor confirms.
     pub fn focus_workspace(&self, id: WorkspaceId) {
-        let result = self.backend.with_untracked(|b| b.focus_workspace(id));
+        let result = self.backend.with(|b| b.focus_workspace(id));
         if let Err(error) = result {
             tracing::warn!(%error, id, "focus workspace failed");
         }
     }
 
     pub fn backend_name(&self) -> &'static str {
-        self.backend.with_untracked(|b| b.name())
+        self.backend.with(|b| b.name())
     }
 }
 
@@ -205,11 +205,7 @@ impl Store {
             return;
         }
         self.0.active_window.update(|w| {
-            let w = w.get_or_insert_with(|| Window {
-                address: 0,
-                class: String::new(),
-                title: String::new(),
-            });
+            let w = w.get_or_insert_default();
             replace(&mut w.class, class);
             replace(&mut w.title, title);
         });
@@ -227,12 +223,7 @@ impl Store {
             .with_untracked(|w| w.as_ref().is_some_and(|w| w.address == address));
         if !same {
             self.0.active_window.update(|w| {
-                w.get_or_insert_with(|| Window {
-                    address,
-                    class: String::new(),
-                    title: String::new(),
-                })
-                .address = address;
+                w.get_or_insert_default().address = address;
             });
         }
     }
