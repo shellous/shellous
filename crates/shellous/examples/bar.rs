@@ -28,7 +28,7 @@
 use std::error::Error;
 use std::time::Duration;
 
-use chrono::{Local, Timelike};
+use chrono::Local;
 use shellous::battery::Status;
 use shellous::calloop::timer::{TimeoutAction, Timer};
 use shellous::compositor::{Workspace, WorkspaceId};
@@ -247,9 +247,8 @@ fn shorten(title: &str) -> String {
 /// `HH:MM` now, and the time until the next minute starts.
 fn clock_now() -> (String, Duration) {
     let now = Local::now();
-    let into_minute = Duration::new(u64::from(now.second()), now.nanosecond() % 1_000_000_000);
-    let until_next = Duration::from_secs(60).saturating_sub(into_minute);
-    (now.format("%H:%M").to_string(), until_next)
+    let until_next = 1_000 - now.timestamp_millis().rem_euclid(1_000);
+    (now.format("%H:%M:%S").to_string(), Duration::from_millis(until_next as u64))
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
