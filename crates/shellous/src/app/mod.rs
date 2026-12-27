@@ -78,8 +78,12 @@ impl<D: 'static> App<D> {
     /// selects the EGL vendor through an environment variable.
     pub fn with_data(data: D) -> Result<Self, Error> {
         let event_loop = EventLoop::try_new()?;
+
         // Background tasks deliver their results through this loop.
         crate::task::install(&event_loop.handle())?;
+        // Timers (`timeout`, `interval`) are added to this loop.
+        crate::timer::install(&event_loop.handle());
+
         let wayland = Wayland::connect()?;
         let options = GpuOptions { main_device: wayland.main_device(), ..GpuOptions::default() };
         // SAFETY: `Shell` drops `gpu` before `wayland`. The caller is told to
@@ -302,7 +306,8 @@ impl<D: 'static> App<D> {
         self
     }
 
-    /// Adds a calloop source (timer, channel, fd, service socket). Signal
+    /// Adds a calloop source (channel, fd, service socket). For timers, use
+    /// [`timeout`](crate::timeout) and [`interval`](crate::interval). Signal
     /// writes in `callback` are batched.
     pub fn insert_source<S, F>(
         &self,

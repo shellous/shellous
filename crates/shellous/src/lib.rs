@@ -46,11 +46,13 @@ mod image_file;
 pub mod logging;
 mod repaint;
 pub mod task;
+pub mod timer;
 
 pub use app::{App, Frame, Shell};
 pub use error::{BoxError, Error};
 pub use image_file::{image_file, thumbnail_file};
 pub use task::{Priority, Task, resource, resource_with, spawn_blocking, spawn_io};
+pub use timer::{Timeout, interval, timeout};
 
 pub use calloop;
 #[cfg(feature = "battery")]
@@ -110,9 +112,10 @@ pub mod prelude {
         Image, Insets, IntoBind, Justify, KeyEvent, KeyState, KeyboardInteractivity, Keysym, Layer,
         LayerAnchor, LayerConfig, Length, Look, Margin, Memo, Modifiers, OutputInfo, Priority,
         ReadSignal, Rgba, Scroll, ScrollEvent, ScrollHandle, Signal, Size, Spring, StoredValue,
-        Task, ToplevelConfig, Transition, View, Visible, animated, batch, column, each, effect,
-        either, fill, fillet, fit, image, image_file, keyed, look, memo, motion, on_cleanup, pct,
-        rect, resource, resource_with, row, scroll_x, scroll_xy, scroll_y, set_default_font, show,
-        signal, spacer, spawn_blocking, spawn_io, text, thumbnail_file, untrack, zstack,
+        Task, Timeout, ToplevelConfig, Transition, View, Visible, animated, batch, column, each,
+        effect, either, fill, fillet, fit, image, image_file, interval, keyed, look, memo, motion,
+        on_cleanup, pct, rect, resource, resource_with, row, scroll_x, scroll_xy, scroll_y,
+        set_default_font, show, signal, spacer, spawn_blocking, spawn_io, text, thumbnail_file,
+        timeout, untrack, zstack,
     };
 }

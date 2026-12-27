@@ -30,7 +30,6 @@ use std::time::Duration;
 
 use chrono::Local;
 use shellous::battery::Status;
-use shellous::calloop::timer::{TimeoutAction, Timer};
 use shellous::compositor::{Workspace, WorkspaceId};
 use shellous::prelude::*;
 use shellous::{Battery, BatteryService, Compositor, CompositorService};
@@ -247,16 +246,26 @@ fn shorten(title: &str) -> String {
 /// `HH:MM` now, and the time until the next minute starts.
 fn clock_now() -> (String, Duration) {
     let now = Local::now();
-    let until_next = 1_000 - now.timestamp_millis().rem_euclid(1_000);
-    (now.format("%H:%M:%S").to_string(), Duration::from_millis(until_next as u64))
+    let until_next = 60_000 - now.timestamp_millis().rem_euclid(60_000);
+    (now.format("%H:%M").to_string(), Duration::from_millis(until_next as u64))
+}
+
+/// Sets `clock` in `after`, then again on each following minute. Each tick
+/// computes its own delay from the wall clock, so the clock stays on the
+/// minute (an interval would keep its first rhythm, and drift from it after
+/// a clock change or a suspend). Not recursion: `tick` only schedules the
+/// next call and returns, and the loop makes that call a minute later.
+fn tick(clock: Signal<String>, after: Duration) {
+    timeout(after, move || {
+        let (now, until_next) = clock_now();
+        clock.set(now);
+        tick(clock, until_next);
+    });
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
     shellous::logging::init();
     set_default_font(Font::from_static(FONT)?);
-
-    let (now, until_next) = clock_now();
-    let clock = signal(now);
 
     let app = App::new()?;
     // Workspaces and the window title need the compositor service; without
@@ -270,13 +279,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         .inspect_err(|error| tracing::warn!(%error, "no battery"))
         .ok();
 
-    // Wakes once a minute, on the minute: no polling.
-    app.insert_source(Timer::from_duration(until_next), move |_, _, _, _| {
-        let (now, until_next) = clock_now();
-        tracing::debug!(time = %now, "clock tick");
-        clock.set(now);
-        TimeoutAction::ToDuration(until_next)
-    })?;
+    let (now, until_next) = clock_now();
+    let clock = signal(now);
+    tick(clock, until_next); // update clock
 
     app.per_output(
         |output| {
