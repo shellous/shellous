@@ -5,7 +5,7 @@ use crate::{Fit, Image, ImageError, premultiply, upload};
 #[test]
 fn premultiplies_and_rounds() {
     let mut px = [255, 128, 0, 128, 10, 20, 30, 255, 200, 200, 200, 0];
-    premultiply(&mut px);
+    premultiply::<4>(&mut px);
     assert_eq!(px, [128, 64, 0, 128, 10, 20, 30, 255, 0, 0, 0, 0]);
 }
 
@@ -225,4 +225,90 @@ fn too_large_images_are_refused_from_their_header() {
         matches!(result, Err(ImageError::TooLarge { width: 20_000, height: 20_000 })),
         "{result:?}"
     );
+}
+
+/// `image` encoded as `format`.
+fn encode(image: impl Into<image::DynamicImage>, format: image::ImageFormat) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    image.into().write_to(&mut std::io::Cursor::new(&mut bytes), format).unwrap();
+    bytes
+}
+
+/// A detailed RGBA test image: gradients, stripes, and alpha that varies.
+fn pattern(width: u32, height: u32) -> image::RgbaImage {
+    image::RgbaImage::from_fn(width, height, |x, y| {
+        let stripe = if (x / 3 + y) % 2 == 0 { 255 } else { 0 };
+        image::Rgba([(x * 5) as u8, (y * 8) as u8, stripe, (100 + x + y) as u8])
+    })
+}
+
+/// The whole CPU copy of a decoded image.
+fn all_pixels(image: &Image) -> Vec<u8> {
+    upload::take(image.id()).unwrap().data
+}
+
+#[test]
+fn pngs_scaled_while_decoding_match_images_scaled_after_decoding() {
+    // PNG is scaled row by row as it decodes; lossless WebP is decoded in
+    // full, then scaled. The same pixels must come out the same.
+    let (target, fit) = (Size::new(13, 7), Fit::Fill);
+    let rgba = pattern(50, 30);
+    let rgb = image::DynamicImage::ImageRgba8(rgba.clone()).into_rgb8();
+    for source in [image::DynamicImage::ImageRgba8(rgba), rgb.into()] {
+        let png =
+            Image::from_bytes_scaled(&encode(source.clone(), image::ImageFormat::Png), target, fit);
+        let webp = Image::from_bytes_scaled(&encode(source, image::ImageFormat::WebP), target, fit);
+        let (png, webp) = (png.unwrap(), webp.unwrap());
+        assert_eq!(png.size(), target);
+        assert_eq!(all_pixels(&png), all_pixels(&webp));
+    }
+}
+
+#[test]
+fn every_png_layout_scales_while_decoding() {
+    let (target, fit) = (Size::new(9, 5), Fit::Fill);
+    let scaled =
+        |bytes: Vec<u8>| all_pixels(&Image::from_bytes_scaled(&bytes, target, fit).unwrap());
+    let rgba = image::DynamicImage::ImageRgba8(pattern(40, 21));
+
+    // Gray, with and without alpha: the same as their RGB(A) versions.
+    let gray = rgba.to_luma8();
+    let gray_as_rgb = image::DynamicImage::ImageLuma8(gray.clone()).into_rgb8();
+    assert_eq!(
+        scaled(encode(gray, image::ImageFormat::Png)),
+        scaled(encode(gray_as_rgb, image::ImageFormat::Png))
+    );
+    let gray_alpha = rgba.to_luma_alpha8();
+    let gray_alpha_as_rgba = image::DynamicImage::ImageLumaA8(gray_alpha.clone()).into_rgba8();
+    assert_eq!(
+        scaled(encode(gray_alpha, image::ImageFormat::Png)),
+        scaled(encode(gray_alpha_as_rgba, image::ImageFormat::Png)),
+    );
+
+    // 16 bits per sample: the same as 8, once the low byte is dropped.
+    let wide = image::ImageBuffer::<image::Rgba<u16>, _>::from_fn(40, 21, |x, y| {
+        image::Rgba(rgba.as_rgba8().unwrap().get_pixel(x, y).0.map(|v| u16::from(v) * 257))
+    });
+    assert_eq!(
+        scaled(encode(wide, image::ImageFormat::Png)),
+        scaled(encode(rgba, image::ImageFormat::Png))
+    );
+}
+
+#[test]
+fn indexed_pngs_scale_while_decoding() {
+    // Two palette entries, the second half transparent: tRNS becomes alpha.
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, 4, 2);
+    encoder.set_color(png::ColorType::Indexed);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_palette(vec![255, 0, 0, 0, 0, 255]);
+    encoder.set_trns(vec![255, 128]);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&[0, 0, 1, 1, 0, 0, 1, 1]).unwrap();
+    writer.finish().unwrap();
+
+    let image = Image::from_bytes_scaled(&bytes, Size::new(2, 1), Fit::Fill).unwrap();
+    // Red; then blue at half alpha, premultiplied.
+    assert_eq!(all_pixels(&image), [255, 0, 0, 255, 0, 0, 128, 128]);
 }

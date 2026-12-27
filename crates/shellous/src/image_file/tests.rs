@@ -48,7 +48,7 @@ fn loader(io: &'static Pool, cpu: &'static Pool, path: Option<PathBuf>) -> Loade
     let ((path, seen, out), owner) = create_root(|| {
         let path = signal(path);
         let seen = signal(None::<Visible>);
-        let out = load(io, cpu, path.into_prop(), seen.read_only());
+        let out = load(io, cpu, path.into_prop(), seen.read_only(), false);
         (path, seen, out)
     });
     Loader { path, seen, out, _owner: owner }

@@ -31,7 +31,7 @@ use shellous_types::Size;
 #[cfg(feature = "decode")]
 mod decode;
 #[cfg(feature = "decode")]
-pub use decode::MAX_DECODE_BYTES;
+pub use decode::{MAX_DECODE_BYTES, thumbnails};
 
 /// How an image fills a box of another aspect ratio.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -90,7 +90,7 @@ impl Image {
         if pixels.len() != expected {
             return Err(ImageError::PixelCount { expected, got: pixels.len() });
         }
-        premultiply(&mut pixels);
+        premultiply::<4>(&mut pixels);
         Ok(Self::from_premultiplied(size, pixels))
     }
 
@@ -153,14 +153,16 @@ fn check_size(size: Size) -> Result<(), ImageError> {
     Ok(())
 }
 
-/// Straight to premultiplied alpha, in place. Opaque pixels are unchanged.
-fn premultiply(rgba: &mut [u8]) {
-    for px in rgba.as_chunks_mut::<4>().0 {
-        let a = u16::from(px[3]);
+/// Straight to premultiplied alpha, in place, for pixels of `N` samples with
+/// alpha last (RGBA, gray-alpha). Opaque pixels are unchanged.
+fn premultiply<const N: usize>(pixels: &mut [u8]) {
+    for px in pixels.as_chunks_mut::<N>().0 {
+        let (color, alpha) = px.split_at_mut(N - 1);
+        let a = u16::from(alpha[0]);
         if a == 255 {
             continue;
         }
-        for c in &mut px[..3] {
+        for c in color {
             // Rounded c * a / 255.
             let v = u16::from(*c) * a + 128;
             *c = ((v + (v >> 8)) >> 8) as u8;

@@ -49,6 +49,8 @@ raw-window-handle = { version = "0.6", features = ["std"] }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 # JPEG decoding at reduced scale (IDCT 1/2, 1/4, 1/8) for thumbnails; zune-jpeg (in `image`) cannot
 jpeg-decoder = { version = "0.3.2", default-features = false }
+# For decoding and scaling PNG rows one at a time
+png = { version = "0.18.1", default-features = false }
 
 # utilities
 # compositor IPC (Hyprland JSON replies)

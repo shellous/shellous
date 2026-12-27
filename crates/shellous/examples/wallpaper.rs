@@ -23,7 +23,8 @@
 //! Memory: each monitor decodes its wallpaper at its own resolution, so a
 //! 4K file on a 1080p screen costs 8 MB, not 33 MB, and nothing stays in RAM
 //! once it is uploaded. The picker exists only while open (`surface_when`).
-//! Every image is an `image_file`: read and decoded on worker threads, so
+//! Every image is an `image_file` (thumbnails a `thumbnail_file`, through
+//! the shared thumbnail cache): read and decoded on worker threads, so
 //! nothing waits for it, at the size it is shown, and only while on screen
 //! or near it, so the grid decodes the thumbnails around the visible rows
 //! (on-screen ones first) and frees those scrolled far away.
@@ -215,8 +216,10 @@ fn cell(
     current: Signal<Option<PathBuf>>,
     open: Signal<bool>,
 ) -> impl View {
-    // Decoded at the size it is shown, only while near the visible rows.
-    let thumb = image_file(Some(path.clone()));
+    // Decoded at the size it is shown, only while near the visible rows,
+    // through the thumbnail cache: after the first time, big files show at
+    // once.
+    let thumb = thumbnail_file(Some(path.clone()));
     let hovered = signal(false);
     let is_selected = memo(move || selected.get() == index);
     let in_use = {

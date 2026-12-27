@@ -3,8 +3,9 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::SystemTime;
 
-use shellous_image::{Fit, Image, ImageError};
+use shellous_image::{Fit, Image, ImageError, thumbnails};
 use shellous_reactive::{IntoProp, Prop, ReadSignal, Signal, effect, memo, signal, untrack};
 use shellous_ui::{Element, Visible, image};
 
@@ -48,8 +49,31 @@ use crate::task::{CPU, IO, Pool, Priority, Task, spawn_on};
 /// Once shown, on a thread with no shellous event loop (see
 /// [`spawn_blocking`](crate::spawn_blocking)).
 pub fn image_file<M>(path: impl IntoProp<Option<PathBuf>, M>) -> Element {
+    view(path.into_prop(), false)
+}
+
+/// An [`image_file`] for thumbnails of big files: through the
+/// [freedesktop thumbnail cache] (`~/.cache/thumbnails`) that file managers
+/// share.
+///
+/// The first time a file is shown, it is decoded as usual and a thumbnail
+/// of it saved (at the smallest of the spec's sizes, 128 to 1024 px, that
+/// shows it sharply in the view's box). From then on, and for files a file
+/// manager already made thumbnails of, the thumbnail is decoded instead: a
+/// 30 MB photo shows in milliseconds, not the half second or more that
+/// reading through all of it takes. A file that changed gets a new one.
+///
+/// Boxes over 1024 px, and files not much bigger than their thumbnail,
+/// skip the cache: they load like [`image_file`].
+///
+/// [freedesktop thumbnail cache]: https://specifications.freedesktop.org/thumbnail-spec/latest/
+pub fn thumbnail_file<M>(path: impl IntoProp<Option<PathBuf>, M>) -> Element {
+    view(path.into_prop(), true)
+}
+
+fn view(path: Prop<Option<PathBuf>>, cache: bool) -> Element {
     let seen = signal(None::<Visible>);
-    let picture = load(&IO, &CPU, path.into_prop(), seen.read_only());
+    let picture = load(&IO, &CPU, path, seen.read_only(), cache);
     image(picture).on_visible(move |v| {
         seen.set_if_changed(Some(v));
     })
@@ -65,12 +89,14 @@ struct Shown {
 }
 
 /// The image for `path` while `seen` says its view is near, decoded at the
-/// view's size: reads on `io`, decodes on `cpu`.
+/// view's size: reads on `io`, decodes on `cpu`. With `cache`, through the
+/// thumbnail cache.
 fn load(
     io: &'static Pool,
     cpu: &'static Pool,
     path: Prop<Option<PathBuf>>,
     seen: ReadSignal<Option<Visible>>,
+    cache: bool,
 ) -> ReadSignal<Option<Image>> {
     let out = signal(None::<Image>);
     // The file, and the box to decode it for, while near. Visibility first:
@@ -107,22 +133,23 @@ fn load(
         // Tasks spawned here, and in `done` callbacks (which run in this
         // effect's scope), are cancelled when the job changes.
         let (shown, step) = (Rc::clone(&shown), Rc::clone(&latest));
-        let read = untrack(|| {
+        let reading = untrack(|| {
             let file = path.clone();
             spawn_on(
                 io,
                 priority.get(),
-                move || std::fs::read(file),
-                move |bytes| {
-                    let bytes = match bytes {
-                        Ok(bytes) => bytes,
+                move || read(&file, target, cache),
+                move |loaded| {
+                    let loaded = match loaded {
+                        Ok(loaded) => loaded,
                         Err(error) => return failed(&shown, out, &path, &error),
                     };
                     let failed_shown = Rc::clone(&shown);
+                    let file = path.clone();
                     let decoding = spawn_on(
                         cpu,
                         priority.get(),
-                        move || decode(&bytes, target),
+                        move || decode(loaded, &file, target),
                         move |image| match image {
                             Ok(image) => {
                                 let got = image.size();
@@ -140,7 +167,7 @@ fn load(
                 },
             )
         });
-        *latest.borrow_mut() = Some(read);
+        *latest.borrow_mut() = Some(reading);
     });
     effect(move || {
         let priority = priority.get();
@@ -151,12 +178,42 @@ fn load(
     out.read_only()
 }
 
+/// What the I/O step read.
+enum Loaded {
+    /// A cached thumbnail, PNG.
+    Thumbnail(Vec<u8>),
+    /// The file, and when it was last modified if a thumbnail of it is to
+    /// be saved.
+    File(Vec<u8>, Option<SystemTime>),
+}
+
+/// Reads a cached thumbnail of `path` for `target`, if `cache` and there
+/// is one, or else the file.
+fn read(path: &Path, target: Size, cache: bool) -> std::io::Result<Loaded> {
+    if !cache || target.width == 0 || target.height == 0 {
+        return Ok(Loaded::File(std::fs::read(path)?, None));
+    }
+    if let Some(png) = thumbnails::lookup(path, target, Fit::Cover) {
+        return Ok(Loaded::Thumbnail(png));
+    }
+    // Before reading: a change in between makes the thumbnail stale, not
+    // wrong.
+    let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    Ok(Loaded::File(std::fs::read(path)?, modified))
+}
+
 /// Decodes to cover `target`, or in full for a box with no size yet.
-fn decode(bytes: &[u8], target: Size) -> Result<Image, ImageError> {
-    if target.width == 0 || target.height == 0 {
-        Image::from_bytes(bytes)
-    } else {
-        Image::from_bytes_scaled(bytes, target, Fit::Cover)
+fn decode(loaded: Loaded, path: &Path, target: Size) -> Result<Image, ImageError> {
+    match loaded {
+        Loaded::File(bytes, _) if target.width == 0 || target.height == 0 => {
+            Image::from_bytes(&bytes)
+        }
+        Loaded::File(bytes, Some(modified)) => {
+            thumbnails::create(path, &bytes, modified, target, Fit::Cover)
+        }
+        Loaded::File(bytes, None) | Loaded::Thumbnail(bytes) => {
+            Image::from_bytes_scaled(&bytes, target, Fit::Cover)
+        }
     }
 }
 

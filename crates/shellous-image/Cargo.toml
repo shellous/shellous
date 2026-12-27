@@ -1,7 +1,7 @@
 [package]
 name = "shellous-image"
 description = "Image handles, decoding, downscaling, and pixel transfer to the renderer."
-version = "0.1.0"
+version = "0.1.1"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -10,7 +10,7 @@ repository.workspace = true
 default = ["decode"]
 # Decoding JPEG, PNG and WebP files (`Image::open`, `Image::from_bytes`).
 # Without it, images come from raw pixels only (`Image::from_rgba`).
-decode = ["dep:image", "dep:jpeg-decoder"]
+decode = ["dep:image", "dep:jpeg-decoder", "dep:png"]
 
 [dependencies]
 shellous-types.workspace = true
@@ -18,9 +18,10 @@ thiserror.workspace      = true
 tracing.workspace        = true
 image                    = { workspace = true, optional = true }
 jpeg-decoder             = { workspace = true, optional = true }
+png                      = { workspace = true, optional = true }
 
 [dev-dependencies]
-image = { workspace = true, features = ["png", "jpeg"] }
+image = { workspace = true, features = ["png", "jpeg", "webp"] }
 
 [lints]
 workspace = true

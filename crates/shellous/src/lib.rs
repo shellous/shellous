@@ -49,7 +49,7 @@ pub mod task;
 
 pub use app::{App, Frame, Shell};
 pub use error::{BoxError, Error};
-pub use image_file::image_file;
+pub use image_file::{image_file, thumbnail_file};
 pub use task::{Priority, Task, resource, resource_with, spawn_blocking, spawn_io};
 
 pub use calloop;
@@ -113,6 +113,6 @@ pub mod prelude {
         Task, ToplevelConfig, Transition, View, Visible, animated, batch, column, each, effect,
         either, fill, fillet, fit, image, image_file, keyed, look, memo, motion, on_cleanup, pct,
         rect, resource, resource_with, row, scroll_x, scroll_xy, scroll_y, set_default_font, show,
-        signal, spacer, spawn_blocking, spawn_io, text, untrack, zstack,
+        signal, spacer, spawn_blocking, spawn_io, text, thumbnail_file, untrack, zstack,
     };
 }

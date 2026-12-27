@@ -594,7 +594,7 @@ dependencies = [
 
 [[package]]
 name = "shellous"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "calloop",
  "chrono",
@@ -672,10 +672,11 @@ dependencies = [
 
 [[package]]
 name = "shellous-image"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "image",
  "jpeg-decoder",
+ "png",
  "shellous-types",
  "thiserror",
  "tracing",
