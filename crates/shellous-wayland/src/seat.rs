@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use shellous_types::CursorShape;
 use wayland_client::protocol::wl_keyboard::WlKeyboard;
 use wayland_client::protocol::wl_pointer::WlPointer;
 use wayland_client::protocol::wl_registry::WlRegistry;
@@ -69,12 +70,19 @@ impl SeatManager {
         seat.release();
         Some(announced)
     }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &Seat> {
+        self.seats.values()
+    }
 }
 
 struct Pointer {
     proxy: WlPointer,
     /// Lets the compositor draw the cursor, so we need no cursor theme.
     cursor_shape: Option<WpCursorShapeDeviceV1>,
+    /// Serial of the last `enter`, which `set_shape` must quote. `None` while
+    /// the pointer is not over one of our surfaces.
+    enter_serial: Option<u32>,
 }
 
 impl Pointer {
@@ -127,6 +135,21 @@ fn release_v3<P: Proxy>(proxy: &P, release: impl FnOnce(&P)) {
     }
 }
 
+fn wl_shape(shape: CursorShape) -> Shape {
+    match shape {
+        CursorShape::Default => Shape::Default,
+        CursorShape::Pointer => Shape::Pointer,
+        CursorShape::Text => Shape::Text,
+        CursorShape::Grab => Shape::Grab,
+        CursorShape::Grabbing => Shape::Grabbing,
+        CursorShape::EwResize => Shape::EwResize,
+        CursorShape::NsResize => Shape::NsResize,
+        CursorShape::NotAllowed => Shape::NotAllowed,
+        CursorShape::Wait => Shape::Wait,
+        _ => Shape::Default,
+    }
+}
+
 impl Seat {
     fn new(proxy: WlSeat) -> Self {
         Self {
@@ -160,7 +183,7 @@ impl Seat {
             || {
                 let proxy = self.proxy.get_pointer(queue_handle, id);
                 let cursor_shape = cursor_shape.map(|m| m.get_pointer(&proxy, queue_handle, ()));
-                Pointer { proxy, cursor_shape }
+                Pointer { proxy, cursor_shape, enter_serial: None }
             },
             Pointer::release,
         );
@@ -191,10 +214,27 @@ impl Seat {
         self.info.touch = touch_wanted;
     }
 
-    /// Shows the default cursor over our surface. `serial` is from `wl_pointer.enter`.
-    pub(crate) fn set_default_cursor(&self, serial: u32) {
-        if let Some(device) = self.pointer.as_ref().and_then(|p| p.cursor_shape.as_ref()) {
-            device.set_shape(serial, Shape::Default);
+    /// The pointer entered one of our surfaces: show the default cursor
+    /// until the view asks for another.
+    pub(crate) fn pointer_entered(&mut self, serial: u32) {
+        if let Some(p) = &mut self.pointer {
+            p.enter_serial = Some(serial);
+        }
+        self.set_cursor(CursorShape::Default);
+    }
+
+    pub(crate) fn pointer_left(&mut self) {
+        if let Some(p) = &mut self.pointer {
+            p.enter_serial = None;
+        }
+    }
+
+    /// Shows `shape` over our surface. Does nothing without the
+    /// cursor-shape protocol or while the pointer is elsewhere.
+    pub(crate) fn set_cursor(&self, shape: CursorShape) {
+        let Some(p) = &self.pointer else { return };
+        if let (Some(device), Some(serial)) = (&p.cursor_shape, p.enter_serial) {
+            device.set_shape(serial, wl_shape(shape));
         }
     }
 

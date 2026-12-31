@@ -90,7 +90,7 @@ fn a_leaving_node_takes_no_input() {
     keys.set(vec![]);
     at(&mut ui, t0, 0, |_| ());
     ui.pointer_move(5.0, 5.0);
-    assert!(!ui.pointer_button(0x110, true));
+    assert!(!ui.pointer_button(0x110, true, 0));
     assert!(!clicked.get());
     assert_eq!(ui.input_region_changed(), Some(&[][..]), "nor any of the input region");
 }

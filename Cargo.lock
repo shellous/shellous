@@ -594,7 +594,7 @@ dependencies = [
 
 [[package]]
 name = "shellous"
-version = "0.4.2"
+version = "0.5.0"
 dependencies = [
  "calloop",
  "chrono",
@@ -717,14 +717,14 @@ dependencies = [
 
 [[package]]
 name = "shellous-types"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "xkeysym",
 ]
 
 [[package]]
 name = "shellous-ui"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "rustc-hash",
  "shellous-gfx",
@@ -738,7 +738,7 @@ dependencies = [
 
 [[package]]
 name = "shellous-wayland"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "calloop",
  "raw-window-handle",

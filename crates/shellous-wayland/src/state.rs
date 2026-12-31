@@ -6,7 +6,7 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-use shellous_types::Rect;
+use shellous_types::{CursorShape, Rect};
 use wayland_client::globals::{GlobalList, GlobalListContents};
 use wayland_client::protocol::wl_callback::{self, WlCallback};
 use wayland_client::protocol::wl_compositor::WlCompositor;
@@ -280,6 +280,12 @@ impl WaylandState {
     /// Split borrow: a seat plus the globals it may need to create devices.
     pub(crate) fn seat_and_globals(&mut self, id: SeatId) -> Option<(&mut Seat, &Globals)> {
         Some((self.seats.get_mut(id)?, &self.globals))
+    }
+
+    pub(crate) fn set_cursor(&self, surface: SurfaceId, shape: CursorShape) {
+        for seat in self.seats.iter().filter(|s| s.pointer_focus == Some(surface)) {
+            seat.set_cursor(shape);
+        }
     }
 }
 

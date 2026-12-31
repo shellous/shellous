@@ -3,7 +3,7 @@
 
 use shellous_image::{Fit, Image};
 use shellous_text::Font;
-use shellous_types::{Corner, Rgba};
+use shellous_types::{Corner, CursorShape, Rgba};
 
 use super::{AnyView, BuildCx, View};
 use crate::anim::{Look, Transition};
@@ -15,6 +15,7 @@ use crate::tree::{Content, Handlers, ImageContent, NodeId, Text, Tree, Viewport,
 /// build time, and builder calls move a pointer instead of the struct.
 #[derive(Default)]
 pub(super) struct Props {
+    pub(super) cursor: Option<Bind<CursorShape>>,
     pub(super) width: Option<Bind<Length>>,
     pub(super) height: Option<Bind<Length>>,
     pub(super) padding: Option<Bind<Insets>>,
@@ -203,6 +204,7 @@ impl View for Element {
             .expect("tree alive while building");
 
         let Props {
+            cursor,
             width,
             height,
             padding,
@@ -260,6 +262,9 @@ impl View for Element {
             translate_y => slot::TranslateY,
             font_size => slot::FontSize,
             color => slot::TextColor,
+        }
+        if let Some(bind) = cursor {
+            cx.bind_plain(id, bind, Tree::set_cursor);
         }
         if let Some(bind) = padding {
             cx.bind_plain(id, bind, |t, id, v| t.update_layout(id, |s| s.padding = v));

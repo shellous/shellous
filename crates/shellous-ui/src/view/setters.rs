@@ -4,13 +4,15 @@ use std::rc::Rc;
 
 use shellous_image::Fit;
 use shellous_text::Font;
-use shellous_types::{KeyEvent, Rgba};
+use shellous_types::{CursorShape, KeyEvent, Rgba};
 
 use super::{AnyView, Element, View};
 use crate::anim::{Look, Transition};
 use crate::bind::IntoBind;
 use crate::style::{Align, AlignSelf, Corners, Insets, Justify, Length};
-use crate::tree::{ScrollEvent, Visible};
+use crate::tree::{
+    ClickEvent, DragEvent, MouseButton, PointerMove, PressEvent, ScrollEvent, Visible,
+};
 
 macro_rules! setter {
     ($(#[$doc:meta])* $name:ident: $ty:ty) => {
@@ -153,10 +155,61 @@ impl Element {
 
     // Input.
 
-    /// Called on left click (press) inside this node, unless a child with
+    setter!(
+        /// Cursor shown while the pointer is over this node, or dragging from
+        /// it. Children without one show this one.
+        cursor: CursorShape
+    );
+
+    /// Called on left click (press + release inside this node without dragging), unless a child with
     /// its own handler took it.
     pub fn on_click(mut self, f: impl Fn() + 'static) -> Self {
+        self.handlers.on_click = Some(Rc::new(move |e| {
+            if e.pointer.button == MouseButton::Left {
+                f();
+                true
+            } else {
+                false
+            }
+        }));
+        self
+    }
+
+    /// Return true to take the pointer to stop the callback func from being called on parents (if present).
+    /// Called on any mouse button click (press + release inside this node without dragging), unless a child with
+    /// its own handler took it.
+    /// The count in `ClickEvent` is 2 for double clicks.
+    pub fn on_button(mut self, f: impl Fn(&ClickEvent) -> bool + 'static) -> Self {
         self.handlers.on_click = Some(Rc::new(f));
+        self
+    }
+
+    /// Return true to take the pointer: this node then gets the drag and release, even outside it.
+    /// Called on any mouse button press inside this node, unless a child with
+    /// its own handler took it.
+    pub fn on_press(mut self, f: impl Fn(&PressEvent) -> bool + 'static) -> Self {
+        self.handlers.on_press = Some(Rc::new(f));
+        self
+    }
+
+    /// The button pressed on this node was released (or the grab ended), wherever the pointer is.
+    /// Called on any mouse button release inside this node, unless a child with
+    /// its own handler took it.
+    pub fn on_release(mut self, f: impl Fn(&PressEvent) + 'static) -> Self {
+        self.handlers.on_release = Some(Rc::new(f));
+        self
+    }
+
+    /// Called while a button pressed on this node is held, wherever the pointer is.
+    /// Starts after 3 px.
+    pub fn on_drag(mut self, f: impl Fn(&DragEvent) + 'static) -> Self {
+        self.handlers.on_drag = Some(Rc::new(f));
+        self
+    }
+
+    /// Called when the mouse pointer is moved inside of this node.
+    pub fn on_pointer_move(mut self, f: impl Fn(&PointerMove) + 'static) -> Self {
+        self.handlers.on_pointer_move = Some(Rc::new(f));
         self
     }
 

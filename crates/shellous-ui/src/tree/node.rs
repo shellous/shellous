@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use shellous_image::{Fit, Image};
 use shellous_text::{Font, TextLayout};
-use shellous_types::{Corner, KeyEvent, Rgba, Size};
+use shellous_types::{Corner, CursorShape, KeyEvent, Rgba, Size};
 use slotmap::new_key_type;
 
 use super::Viewport;
@@ -88,7 +88,11 @@ pub(crate) enum Content {
     Viewport(Viewport),
 }
 
-pub(crate) type ClickHandler = Rc<dyn Fn()>;
+pub(crate) type ClickHandler = Rc<dyn Fn(&ClickEvent) -> bool>;
+pub(crate) type PressHandler = Rc<dyn Fn(&PressEvent) -> bool>;
+pub(crate) type ReleaseHandler = Rc<dyn Fn(&PressEvent)>;
+pub(crate) type DragHandler = Rc<dyn Fn(&DragEvent)>;
+pub(crate) type MoveHandler = Rc<dyn Fn(&PointerMove)>;
 pub(crate) type HoverHandler = Rc<dyn Fn(bool)>;
 pub(crate) type KeyHandler = Rc<dyn Fn(&KeyEvent) -> bool>;
 pub(crate) type ScrollHandler = Rc<dyn Fn(&ScrollEvent) -> bool>;
@@ -97,11 +101,35 @@ pub(crate) type VisibleHandler = Rc<dyn Fn(Visible)>;
 /// What a node does with input.
 #[derive(Default, Clone)]
 pub(crate) struct Handlers {
+    // pointer
     pub(crate) on_click: Option<ClickHandler>,
+    pub(crate) on_press: Option<PressHandler>,
+    pub(crate) on_release: Option<ReleaseHandler>,
+    pub(crate) on_drag: Option<DragHandler>,
+    pub(crate) on_pointer_move: Option<MoveHandler>,
     pub(crate) on_hover: Option<HoverHandler>,
-    pub(crate) on_key: Option<KeyHandler>,
     pub(crate) on_scroll: Option<ScrollHandler>,
+    // keyboard
+    pub(crate) on_key: Option<KeyHandler>,
+    // other
     pub(crate) on_visible: Option<VisibleHandler>,
+}
+
+impl Handlers {
+    pub(crate) fn takes_pointer(&self) -> bool {
+        self.on_click.is_some()
+            || self.on_press.is_some()
+            || self.on_release.is_some()
+            || self.on_drag.is_some()
+            || self.on_pointer_move.is_some()
+            || self.on_hover.is_some()
+            || self.on_scroll.is_some()
+    }
+
+    /// Whether the node needs the press kept for a later click, drag or release.
+    pub(crate) fn wants_gesture(&self) -> bool {
+        self.on_click.is_some() || self.on_drag.is_some() || self.on_release.is_some()
+    }
 }
 
 /// A scroll wheel turn or touchpad swipe over a node (see
@@ -115,6 +143,64 @@ pub struct ScrollEvent {
     /// From a mouse wheel, which turns in notches: 15 per notch. Otherwise
     /// (touchpad, trackpoint) logical pixels of finger motion.
     pub wheel: bool,
+}
+
+// TODO: contemplate moving to `shellous-types` and making PointerButton in
+// `shellous-wayland/src/event.rs` have `button: MouseButton`
+/// A mouse button, from its Linux input event code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MouseButton {
+    Left,
+    Right,
+    Middle,
+    Back,
+    Forward,
+    /// Any other button, with its raw event code.
+    Other(u32),
+}
+
+impl MouseButton {
+    pub(crate) fn from_code(code: u32) -> Self {
+        match code {
+            0x110 => Self::Left,
+            0x111 => Self::Right,
+            0x112 => Self::Middle,
+            0x113 | 0x116 => Self::Back, // BTN_SIDE (typically also used for BTN_BACK), BTN_BACK
+            0x114 | 0x115 => Self::Forward, // BTN_EXTRA (typically also used for BTN_FORWARD), BTN_FORWARD
+            _ => Self::Other(code),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct PointerEvent {
+    pub button: MouseButton,
+    pub x: f32,
+    pub y: f32,
+}
+
+#[derive(Debug)]
+pub struct ClickEvent {
+    pub pointer: PointerEvent,
+    pub count: u32, // for double clicks
+}
+
+#[derive(Debug)]
+pub struct PressEvent {
+    pub pointer: PointerEvent,
+}
+
+#[derive(Debug)]
+pub struct DragEvent {
+    pub pointer: PointerEvent,
+    pub dx: f32,
+    pub dy: f32,
+}
+
+#[derive(Debug)]
+pub struct PointerMove {
+    pub x: f32,
+    pub y: f32,
 }
 
 /// Where a node is relative to what can be seen (see
@@ -166,6 +252,8 @@ pub(crate) struct Node {
     pub(super) style: LayoutStyle,
     pub(super) content: Content,
     pub(super) paint: Paint,
+    /// Cursor shown while the pointer is over this node (`None`: inherit).
+    pub(super) cursor: Option<CursorShape>,
     /// Content size (padding included). `None`: needs measuring.
     pub(super) measured: Option<(f32, f32)>,
     /// Children must be placed again even if this node's frame is unchanged.

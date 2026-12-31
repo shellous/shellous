@@ -7,7 +7,7 @@ use std::ptr::NonNull;
 use raw_window_handle::{
     DisplayHandle, HandleError, HasDisplayHandle, RawDisplayHandle, WaylandDisplayHandle,
 };
-use shellous_types::Rect;
+use shellous_types::{CursorShape, Rect};
 use wayland_client::backend::WaylandError as BackendError;
 use wayland_client::globals::registry_queue_init;
 use wayland_client::{Connection, EventQueue};
@@ -155,6 +155,12 @@ impl Wayland {
         rects: Option<&[Rect]>,
     ) -> Result<(), WaylandError> {
         self.state.set_region(id, RegionKind::Input, rects)
+    }
+
+    /// Shows `shape` while a pointer is over surface `id`. Does nothing if the
+    /// compositor lacks `wp_cursor_shape_v1`.
+    pub fn set_cursor(&self, id: SurfaceId, shape: CursorShape) {
+        self.state.set_cursor(id, shape);
     }
 
     /// Outputs that have sent their initial info.

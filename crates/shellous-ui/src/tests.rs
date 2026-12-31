@@ -91,6 +91,10 @@ fn counter() -> Rc<Cell<u32>> {
     Rc::new(Cell::new(0))
 }
 
+fn click(ui: &mut Ui, time: u32) -> bool {
+    ui.pointer_button(0x110, true, time) & ui.pointer_button(0x110, false, time)
+}
+
 /// Paints at `t0 + ms`.
 fn at<R>(ui: &mut Ui, t0: Instant, ms: u64, f: impl FnOnce(&[shellous_gfx::Quad]) -> R) -> R {
     ui.paint_at(t0 + Duration::from_millis(ms), BAR, 1.0, |q, _, _| f(q))

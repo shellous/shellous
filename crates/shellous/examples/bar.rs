@@ -33,6 +33,7 @@ use shellous::battery::Status;
 use shellous::compositor::{Workspace, WorkspaceId};
 use shellous::prelude::*;
 use shellous::{Battery, BatteryService, Compositor, CompositorService};
+use shellous_ui::MouseButton;
 
 const BAR_HEIGHT: u32 = 32;
 /// Panel corner radius, and the size of the fillets joining panels to the
@@ -204,7 +205,13 @@ fn workspace(
             .background(
                 (move || if is_active.get() { ACCENT } else { SURFACE }).animate(motion::NORMAL),
             )
-            .on_click(move || wm.focus_workspace(id))
+            .on_press(move |e| {
+                if e.pointer.button == MouseButton::Left {
+                    wm.focus_workspace(id);
+                    return true;
+                }
+                false
+            })
             .child(text(move || ws.with(|w| w.name.clone())).font_size(11).color(
                 (move || if is_active.get() { BASE } else { TEXT }).animate(motion::NORMAL),
             ));

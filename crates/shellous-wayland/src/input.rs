@@ -42,13 +42,14 @@ impl Dispatch<WlPointer, SeatId> for WaylandState {
             wl_pointer::Event::Enter { serial, surface, surface_x, surface_y } => {
                 let Some(surface) = surface_id(&surface) else { return };
                 seat.pointer_focus = Some(surface);
-                seat.set_default_cursor(serial);
+                seat.pointer_entered(serial);
                 WaylandEvent::PointerEnter { seat: seat_id, surface, x: surface_x, y: surface_y }
             }
 
             wl_pointer::Event::Leave { .. } => {
                 // Use our focus, not the event's surface: that may already be destroyed.
                 let Some(surface) = seat.pointer_focus.take() else { return };
+                seat.pointer_left();
                 WaylandEvent::PointerLeave { seat: seat_id, surface }
             }
 
