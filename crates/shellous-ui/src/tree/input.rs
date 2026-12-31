@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use shellous_types::Rect;
+use shellous_types::{CursorShape, Rect};
 
 use super::paint::clips;
 use super::{Content, KeyHandler, Node, NodeId, Paint, Tree};
@@ -113,6 +113,25 @@ impl Tree {
         }
         true
     }
+
+    /// The cursor set on `id`, or its nearest ancestor, or the default.
+    pub(crate) fn cursor_of(&self, id: NodeId) -> CursorShape {
+        let mut next = Some(id);
+        while let Some(node) = next.and_then(|id| self.node(id)) {
+            if let Some(cursor) = node.cursor {
+                return cursor;
+            }
+            next = node.parent;
+        }
+        CursorShape::default()
+    }
+
+    /// `(x, y)` (surface logical pixels) relative to `id`'s top-left corner,
+    /// as drawn (transforms included).
+    pub(crate) fn local(&self, id: NodeId, x: f32, y: f32) -> Option<(f32, f32)> {
+        let v = self.nodes.get(id)?.visual;
+        Some((x - v.x, y - v.y))
+    }
 }
 
 /// Whether `node`'s box takes pointer input: it paints something or
@@ -127,10 +146,7 @@ fn takes_input(node: &Node) -> bool {
             Content::Box | Content::Fragment | Content::Viewport(_) => false,
         };
     let h = &node.handlers;
-    let handles = h.on_click.is_some()
-        || h.on_hover.is_some()
-        || h.on_scroll.is_some()
-        || matches!(node.content, Content::Viewport(_));
+    let handles = h.takes_pointer() || matches!(node.content, Content::Viewport(_));
     (paints || handles) && !matches!(node.content, Content::Fragment)
 }
 

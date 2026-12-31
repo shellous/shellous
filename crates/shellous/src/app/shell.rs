@@ -177,6 +177,14 @@ impl Shell {
         Ok(())
     }
 
+    /// Sends the cursor the view wants over `id`, if it changed.
+    fn sync_cursor(&mut self, id: SurfaceId) {
+        let Some(ui) = self.slots.get_mut(id).and_then(|s| s.ui.as_mut()) else { return };
+        if let Some(shape) = ui.cursor_changed() {
+            self.wayland.set_cursor(id, shape);
+        }
+    }
+
     /// Library-side handling, before the user sees the event.
     pub(super) fn preprocess(&mut self, event: &WaylandEvent) -> Result<(), Error> {
         match *event {
@@ -196,16 +204,18 @@ impl Shell {
                 if let Some(ui) = self.ui_mut(surface) {
                     ui.pointer_move(x, y);
                 }
+                self.sync_cursor(surface);
             }
             WaylandEvent::PointerLeave { surface, .. } => {
                 if let Some(ui) = self.ui_mut(surface) {
                     ui.pointer_leave();
                 }
             }
-            WaylandEvent::PointerButton { surface, button, pressed, .. } => {
+            WaylandEvent::PointerButton { surface, button, pressed, time, .. } => {
                 if let Some(ui) = self.ui_mut(surface) {
-                    ui.pointer_button(button, pressed);
+                    ui.pointer_button(button, pressed, time);
                 }
+                self.sync_cursor(surface);
             }
             WaylandEvent::PointerScroll { surface, dx, dy, source, stop, time, .. } => {
                 if let Some(ui) = self.ui_mut(surface) {

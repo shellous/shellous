@@ -2,7 +2,7 @@
 
 use shellous_image::{Fit, Image};
 use shellous_text::Font;
-use shellous_types::Rgba;
+use shellous_types::{CursorShape, Rgba};
 
 use super::input::input_props;
 use super::{Content, ImageContent, NodeId, Paint, Text, Tree};
@@ -125,6 +125,19 @@ impl Tree {
         }
         content.fit = fit;
         self.queue_patch(id);
+        self.wake(was_clean);
+        true
+    }
+
+    /// The pointer cursor over this node: nothing to repaint.
+    pub(crate) fn set_cursor(&mut self, id: NodeId, cursor: CursorShape) -> bool {
+        let was_clean = self.is_clean();
+        let Some(node) = self.nodes.get_mut(id) else { return false };
+        if node.cursor == Some(cursor) {
+            return false;
+        }
+        node.cursor = Some(cursor);
+        // self.cursor_changes += 1;
         self.wake(was_clean);
         true
     }

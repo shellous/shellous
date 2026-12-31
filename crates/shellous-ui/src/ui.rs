@@ -6,10 +6,11 @@ use std::time::Instant;
 use shellous_gfx::{AtlasUpload, Quad};
 use shellous_reactive::{Owner, create_root};
 use shellous_text::with_atlas;
-use shellous_types::{KeyEvent, Rect, Size};
+use shellous_types::{CursorShape, KeyEvent, Rect, Size};
 
 use crate::tree::{
-    Damage, HoverHandler, KeyHandler, NodeId, ScrollEvent, Tree, UiStats, Visible, VisibleHandler,
+    ClickEvent, Damage, DragEvent, HoverHandler, KeyHandler, MouseButton, NodeId, PointerEvent,
+    PointerMove, PressEvent, ScrollEvent, Tree, UiStats, Visible, VisibleHandler,
 };
 use crate::view::{BuildCx, View};
 
@@ -18,14 +19,45 @@ const SWIPE_WINDOW_MS: u32 = 100;
 /// Fingers that rested this long (milliseconds) before lifting do not fling.
 const SWIPE_REST_MS: u32 = 50;
 
+/// How far (logical pixels) the pointer moves from the press before it
+/// counts as a drag, so a shaky click stays a click.
+const DRAG_THRESHOLD: f32 = 3.0;
+/// Clicks this close together (milliseconds, compositor clock) and this
+/// close in space (logical pixels) count as a double or triple click.
+const MULTI_CLICK_MS: u32 = 400;
+const MULTI_CLICK_DIST: f32 = 4.0;
+
 /// Recent finger scrolling on one scrolling node: `(time, dx, dy)`.
 struct Swipe {
     node: NodeId,
     samples: VecDeque<(u32, f32, f32)>,
 }
 
-/// Linux input code of the left mouse button.
-const BTN_LEFT: u32 = 0x110;
+/// The button held down, and the node that took it: that node gets every
+/// pointer event until the button is released, wherever the pointer goes.
+struct Press {
+    node: NodeId,
+    /// Raw code, to match the release to the press.
+    code: u32,
+    button: MouseButton,
+    /// Surface logical pixels.
+    start: (f32, f32),
+    last: (f32, f32),
+    dragging: bool,
+}
+
+/// The last click, for counting double and triple clicks.
+struct LastClick {
+    node: NodeId,
+    button: MouseButton,
+    time: u32,
+    at: (f32, f32),
+    count: u32,
+}
+
+fn dist(a: (f32, f32), b: (f32, f32)) -> f32 {
+    (a.0 - b.0).hypot(a.1 - b.1)
+}
 
 /// A mounted view: the retained node tree of one surface plus the reactive
 /// scope that keeps its props up to date.
@@ -53,6 +85,10 @@ pub struct Ui {
     visible_calls: Vec<(VisibleHandler, Visible)>,
     /// Recent finger scrolling, for kinetic scrolling.
     swipe: Option<Swipe>,
+    cursor: CursorShape,
+    /// The button held down, if any (see [`Press`]).
+    press: Option<Press>,
+    last_click: Option<LastClick>,
 }
 
 impl Ui {
@@ -77,6 +113,9 @@ impl Ui {
             key_handlers: Vec::new(),
             visible_calls: Vec::new(),
             swipe: None,
+            cursor: CursorShape::default(),
+            press: None,
+            last_click: None,
         }
     }
 
@@ -236,44 +275,202 @@ impl Ui {
     /// after painting, outside any tracking scope: hover handlers may run.
     pub fn refresh_hover(&mut self) {
         let moved = self.tree.borrow_mut().take_layout_moved();
-        if moved && self.pointer.is_some() {
+        // Hover is frozen while a button is held (see `press_up`).
+        if moved && self.pointer.is_some() && self.press.is_none() {
             self.update_hover();
         }
     }
 
-    /// Pointer moved to `(x, y)` logical pixels: updates hover state.
+    /// Pointer moved to `(x, y)` logical pixels. While a button is held, this
+    /// drags the node that took it; otherwise it updates hover and calls
+    /// `on_pointer_move`.
     pub fn pointer_move(&mut self, x: f64, y: f64) {
-        self.pointer = Some((x as f32, y as f32));
-        self.update_hover();
+        let at = (x as f32, y as f32);
+        self.pointer = Some(at);
+        if self.press.is_some() {
+            self.drag_to(at);
+        } else {
+            self.update_hover();
+            self.send_move(at);
+        }
+    }
+
+    fn drag_to(&mut self, at: (f32, f32)) {
+        let Some(press) = &mut self.press else { return };
+        if !press.dragging {
+            if dist(press.start, at) < DRAG_THRESHOLD {
+                return;
+            }
+            press.dragging = true;
+        }
+        // From `last`, which starts at the press point: the first drag event
+        // covers the distance used up by the threshold, so nothing jumps.
+        let (dx, dy) = (at.0 - press.last.0, at.1 - press.last.1);
+        press.last = at;
+        let (id, button) = (press.node, press.button);
+
+        let call = {
+            let tree = self.tree.borrow();
+            let Some(node) = tree.node(id) else {
+                self.press = None; // the node went away mid-drag
+                return;
+            };
+            node.handlers.on_drag.clone().zip(tree.local(id, at.0, at.1))
+        };
+        if let Some((f, (x, y))) = call {
+            f(&DragEvent { pointer: PointerEvent { button, x, y }, dx, dy });
+        }
+    }
+
+    /// `on_pointer_move` for every node under the pointer, deepest first.
+    fn send_move(&mut self, (x, y): (f32, f32)) {
+        self.tree.borrow().hit_path(x, y, &mut self.path);
+        for &id in self.path.iter().rev() {
+            let tree = self.tree.borrow();
+            let Some(f) = tree.node(id).and_then(|n| n.handlers.on_pointer_move.clone()) else {
+                continue;
+            };
+            let Some((x, y)) = tree.local(id, x, y) else { continue };
+            drop(tree); // handlers write signals
+            f(&PointerMove { x, y });
+        }
     }
 
     /// Pointer left the surface.
     pub fn pointer_leave(&mut self) {
+        // While a button is held the compositor only sends leave when it
+        // cancels the grab: treat it as a release, so a slider never sticks.
+        if let Some(press) = self.press.take() {
+            self.send_release(&press, press.last);
+        }
         self.pointer = None;
+        // The seat shows the default cursor on the next enter.
+        self.cursor = CursorShape::Default;
         self.update_hover();
     }
 
-    /// A pointer button changed. Returns true if a click handler ran.
-    pub fn pointer_button(&mut self, button: u32, pressed: bool) -> bool {
-        if button != BTN_LEFT || !pressed {
+    /// A pointer button changed at `time` (milliseconds, compositor clock).
+    /// Returns whether the view used it.
+    ///
+    /// A press goes to the deepest node under the pointer that wants it (an
+    /// `on_press` that returns true, or an `on_click`, `on_drag` or
+    /// `on_release`). That node keeps the pointer until the button is
+    /// released. Releasing over it without dragging is a click, which goes to
+    /// that node, then its ancestors, until an `on_click` returns true.
+    pub fn pointer_button(&mut self, code: u32, pressed: bool, time: u32) -> bool {
+        if pressed { self.press_down(code) } else { self.press_up(code, time) }
+    }
+
+    fn press_down(&mut self, code: u32) -> bool {
+        // One button at a time: others are ignored until it is released.
+        if self.press.is_some() {
             return false;
         }
-        let Some((x, y)) = self.pointer else { return false };
-        let handler = {
+        let Some(at @ (x, y)) = self.pointer else { return false };
+        self.tree.borrow().hit_path(x, y, &mut self.path);
+
+        let button = MouseButton::from_code(code);
+
+        // The deepest node that takes the press, or waits for what follows it.
+        let node = self.path.iter().rev().copied().find(|&id| {
             let tree = self.tree.borrow();
-            tree.hit_path(x, y, &mut self.path);
-            // The topmost node with a handler takes the click.
-            self.path.iter().rev().find_map(|id| tree.node(*id)?.handlers.on_click.clone())
+            let Some(node) = tree.node(id) else { return false };
+            let Some((x, y)) = tree.local(id, x, y) else { return false };
+            let on_press = node.handlers.on_press.clone();
+            let wants = node.handlers.wants_gesture();
+            drop(tree); // handlers write signals
+
+            let pointer = PointerEvent { button, x, y };
+            on_press.is_some_and(|f| f(&PressEvent { pointer })) || wants
+        });
+
+        self.press =
+            node.map(|node| Press { node, code, button, start: at, last: at, dragging: false });
+        self.press.is_some()
+    }
+
+    fn press_up(&mut self, code: u32, time: u32) -> bool {
+        let Some(press) = self.press.take_if(|p| p.code == code) else { return false };
+        let at = self.pointer.unwrap_or(press.last);
+        self.send_release(&press, at);
+
+        // A click: no drag, and released over the node it was pressed on.
+        // Hit-tested after `on_release`, which may have changed the tree.
+        let i = if press.dragging || self.pointer.is_none() {
+            None
+        } else {
+            self.tree.borrow().hit_path(at.0, at.1, &mut self.path);
+            self.path.iter().position(|id| *id == press.node)
         };
-        // Called with the tree released: handlers write signals, which
-        // update props.
-        match handler {
-            Some(handler) => {
-                handler();
-                true
-            }
-            None => false,
+        if let Some(i) = i {
+            let count = self.click_count(&press, at, time);
+            // The pressed node, then its ancestors, until one takes it.
+            self.path[..=i].iter().rev().any(|&id| {
+                let tree = self.tree.borrow();
+                let Some(f) = tree.node(id).and_then(|n| n.handlers.on_click.clone()) else {
+                    return false;
+                };
+                let Some((x, y)) = tree.local(id, at.0, at.1) else { return false };
+                drop(tree); // handlers write signals
+                let pointer = PointerEvent { button: press.button, x, y };
+                f(&ClickEvent { pointer, count })
+            });
         }
+        // Hover was frozen during the press: catch up with where the pointer is.
+        self.update_hover();
+        true
+    }
+
+    /// Tells the node that took `press` that it is over, with the pointer at `at`.
+    fn send_release(&self, press: &Press, (x, y): (f32, f32)) {
+        let call = {
+            let tree = self.tree.borrow();
+            let f = tree.node(press.node).and_then(|n| n.handlers.on_release.clone());
+            f.zip(tree.local(press.node, x, y))
+        };
+        if let Some((f, (x, y))) = call {
+            f(&PressEvent { pointer: PointerEvent { button: press.button, x, y } });
+        }
+    }
+
+    /// 1 for a single click, 2 for a double click, and so on.
+    fn click_count(&mut self, press: &Press, at: (f32, f32), time: u32) -> u32 {
+        let count = match &self.last_click {
+            Some(last)
+                if last.node == press.node
+                    && last.button == press.button
+                    && time.wrapping_sub(last.time) <= MULTI_CLICK_MS
+                    && dist(last.at, at) <= MULTI_CLICK_DIST =>
+            {
+                last.count + 1
+            }
+            _ => 1,
+        };
+        self.last_click =
+            Some(LastClick { node: press.node, button: press.button, time, at, count });
+        count
+    }
+
+    /// The cursor to show, if it changed since the last call. Call after
+    /// pointer events and after painting.
+    pub fn cursor_changed(&mut self) -> Option<CursorShape> {
+        let wanted = {
+            let tree = self.tree.borrow();
+            match (&self.press, self.pointer) {
+                // Captured: the pressed node's cursor, wherever the pointer is.
+                (Some(press), _) => tree.cursor_of(press.node),
+                (None, Some((x, y))) => {
+                    tree.hit_path(x, y, &mut self.path);
+                    // The cursor for the pointer at `path` (root → topmost hit): the deepest node that sets one.
+                    self.path.last().map_or_else(CursorShape::default, |id| tree.cursor_of(*id))
+                }
+                (None, None) => return None,
+            }
+        };
+        (wanted != self.cursor).then(|| {
+            self.cursor = wanted;
+            wanted
+        })
     }
 
     /// A key event for this surface (it has keyboard focus). Offered to the

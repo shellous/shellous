@@ -43,9 +43,12 @@ pub use bind::{Bind, Convert, IntoBind};
 pub use bind::{FromAnimated, FromFn, FromSignal, Static};
 pub use shellous_image::{Fit, Image, ImageError};
 pub use shellous_text::{Font, FontError, set_default_font};
-pub use shellous_types::{Corner, KeyEvent, KeyState, Keysym, Modifiers};
+pub use shellous_types::{Corner, CursorShape, KeyEvent, KeyState, Keysym, Modifiers};
 pub use style::{Align, AlignSelf, Corners, Insets, Justify, Length, fill, fit, pct};
-pub use tree::{Damage, NodeId, ScrollEvent, UiStats, Visible};
+pub use tree::{
+    ClickEvent, Damage, DragEvent, MouseButton, NodeId, PointerEvent, PointerMove, PressEvent,
+    ScrollEvent, UiStats, Visible,
+};
 pub use ui::Ui;
 pub use view::{
     BuildCx, Dynamic, Element, Scroll, ScrollHandle, View, column, each, either, fillet, image,

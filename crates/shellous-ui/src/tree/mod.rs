@@ -38,11 +38,14 @@ use slotmap::SlotMap;
 pub(crate) use animate::apply;
 pub use damage::Damage;
 pub(crate) use damage::DamageKind;
+pub use node::{
+    ClickEvent, DragEvent, MouseButton, NodeId, PointerEvent, PointerMove, PressEvent, ScrollEvent,
+    Visible,
+};
 pub(crate) use node::{
     Content, Handlers, HoverHandler, ImageContent, KeyHandler, Node, Paint, Text, VisibleHandler,
 };
 use node::{Drawn, FitGlide, PaintCtx, ROOT_CTX};
-pub use node::{NodeId, ScrollEvent, Visible};
 pub(crate) use scroll::{Axis, ScrollTo, Viewport};
 pub(crate) use slot::Slot;
 
@@ -184,6 +187,7 @@ impl Tree {
             style,
             content,
             paint: Paint::default(),
+            cursor: None,
             measured: None,
             arrange_dirty: true,
             frame: Bounds::default(),
