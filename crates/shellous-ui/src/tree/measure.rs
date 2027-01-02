@@ -7,9 +7,27 @@ use shellous_text::{TextLayout, default_font};
 use super::{Content, FitGlide, NodeId, Tree, slot};
 use crate::anim::Transition;
 use crate::layout::{Bounds, Child, content_size, place_children_into};
-use crate::style::Length;
+use crate::style::{LayoutStyle, Length};
 
 static WARNED_NO_FONT: AtomicBool = AtomicBool::new(false);
+
+/// A leaf's size plus its own padding.
+fn padded(style: &LayoutStyle, (w, h): (f32, f32)) -> (f32, f32) {
+    let (pw, ph) = content_size(style, &[]);
+    (w + pw, h + ph)
+}
+
+/// What `measure` needs to know about a node, copied out of it so that
+/// `self` is free to be borrowed again.
+enum Kind {
+    Text,
+    /// A natural size, known without measuring children.
+    Leaf(f32, f32),
+    /// `scrolls` is the (x, y) scroll axes, for a viewport.
+    Container {
+        scrolls: Option<(bool, bool)>,
+    },
+}
 
 impl Tree {
     /// Appends the layout children of `id` to `scratch_ids`: its children,
@@ -36,47 +54,56 @@ impl Tree {
         self.stats.measured += 1;
 
         let style = node.style;
-        let scrolls = match &node.content {
-            Content::Viewport(v) => Some(v.axes),
-            _ => None,
-        };
-        let is_text = matches!(node.content, Content::Text(_));
-        let image_size = match &node.content {
+        let kind = match &node.content {
+            Content::Text(_) => Kind::Text,
             // An image's natural size: one logical pixel per image pixel.
             Content::Image(c) => {
-                Some(c.image.as_ref().map_or((0.0, 0.0), |i| (i.width() as f32, i.height() as f32)))
+                let (w, h) =
+                    c.image.as_ref().map_or((0.0, 0.0), |i| (i.width() as f32, i.height() as f32));
+                Kind::Leaf(w, h)
             }
-            _ => None,
+            Content::Viewport(v) => Kind::Container { scrolls: Some(v.axes) },
+            _ => Kind::Container { scrolls: None },
         };
-        let leaf = if is_text { Some(self.text_size(id)) } else { image_size };
-        let size = if let Some((w, h)) = leaf {
-            let (pw, ph) = content_size(&style, &[]);
-            (w + pw, h + ph)
-        } else {
-            let (ids_base, child_base) = (self.scratch_ids.len(), self.scratch_children.len());
-            self.push_child_specs(id);
-            let (w, h) = content_size(&style, &self.scratch_children[child_base..]);
-            self.scratch_children.truncate(child_base);
-            self.scratch_ids.truncate(ids_base);
-            match scrolls {
-                None => (w, h),
-                // A viewport: on an axis it scrolls, its child does not
-                // count: the box is as big as it is given (fill, pct, px),
-                // never as the list. The child's size is kept for arranging.
-                Some((sx, sy)) => {
-                    if let Some(v) = self.viewport_mut(id) {
-                        v.natural = (w, h);
-                    }
-                    let p = style.padding;
-                    (if sx { p.left + p.right } else { w }, if sy { p.top + p.bottom } else { h })
-                }
+
+        let size = match kind {
+            Kind::Text => {
+                let text = self.text_size(id);
+                padded(&style, text)
             }
+            Kind::Leaf(w, h) => padded(&style, (w, h)),
+            Kind::Container { scrolls } => self.container_size(id, &style, scrolls),
         };
+
         let size = self.animated_size(id, size);
         if let Some(node) = self.nodes.get_mut(id) {
             node.measured = Some(size);
         }
         size
+    }
+
+    fn container_size(
+        &mut self,
+        id: NodeId,
+        style: &LayoutStyle,
+        scrolls: Option<(bool, bool)>,
+    ) -> (f32, f32) {
+        let (ids_base, child_base) = (self.scratch_ids.len(), self.scratch_children.len());
+        self.push_child_specs(id);
+        let (w, h) = content_size(style, &self.scratch_children[child_base..]);
+        self.scratch_children.truncate(child_base);
+        self.scratch_ids.truncate(ids_base);
+
+        let Some((sx, sy)) = scrolls else { return (w, h) };
+
+        // A viewport: on an axis it scrolls, its child does not count: the box
+        // is as big as it is given (fill, pct, px), never as the list. The
+        // child's size is kept for arranging.
+        if let Some(v) = self.viewport_mut(id) {
+            v.natural = (w, h);
+        }
+        let p = style.padding;
+        (if sx { p.left + p.right } else { w }, if sy { p.top + p.bottom } else { h })
     }
 
     /// The size to lay `id` out with, given its freshly measured `content`

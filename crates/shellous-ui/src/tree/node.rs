@@ -8,6 +8,7 @@ use shellous_types::{Corner, CursorShape, KeyEvent, Rgba, Size};
 use slotmap::new_key_type;
 
 use super::Viewport;
+use super::edges::Edges;
 use crate::anim::{Look, Transition};
 use crate::layout::Bounds;
 use crate::style::{Corners, LayoutStyle};
@@ -226,7 +227,7 @@ pub struct Visible {
 pub(super) struct Drawn {
     pub(super) hash: u64,
     /// Union of the node's quads, buffer pixels.
-    pub(super) bbox: [f32; 4],
+    pub(super) bbox: Edges,
 }
 
 /// What a node inherits from its ancestors when painted.
@@ -238,9 +239,9 @@ pub(super) struct PaintCtx {
     pub(super) offset: (f32, f32),
     /// Accumulated opacity of the ancestors.
     pub(super) opacity: f32,
-    /// Intersection of the clipping ancestors' boxes, buffer pixels
-    /// `x0, y0, x1, y1`. `None`: not clipped.
-    pub(super) clip: Option<[f32; 4]>,
+    /// Intersection of the clipping ancestors' boxes, buffer pixels.
+    /// `None`: not clipped.
+    pub(super) clip: Option<Edges>,
 }
 
 pub(super) const ROOT_CTX: PaintCtx =

@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use shellous_types::{CursorShape, Rect};
 
+use super::edges::Edges;
 use super::paint::clips;
 use super::{Content, KeyHandler, Node, NodeId, Paint, Tree};
 use crate::layout::Bounds;
@@ -26,16 +27,12 @@ impl Tree {
             self.collect_input(root, None, out);
         }
         // Few rects (one per painted node at most); drop the nested ones.
-        let contains = |a: &Rect, b: &Rect| {
-            a.x <= b.x
-                && a.y <= b.y
-                && a.x + a.width as i32 >= b.x + b.width as i32
-                && a.y + a.height as i32 >= b.y + b.height as i32
-        };
+        // A rect goes if another one holds it. Of two equal rects each holds
+        // the other, so only the later one goes (`j < i`), not both.
         let mut i = 0;
         while i < out.len() {
             let inside = (0..out.len())
-                .any(|j| j != i && contains(&out[j], &out[i]) && (out[j] != out[i] || j < i));
+                .any(|j| j != i && out[j].contains(out[i]) && (out[j] != out[i] || j < i));
             if inside {
                 out.swap_remove(i);
             } else {
@@ -50,12 +47,7 @@ impl Tree {
         let clips = clips(node);
         let visible = clip.map_or(node.visual, |c| c.intersect(node.visual));
         if takes_input(node) {
-            let v = visible;
-            let (x0, y0) = (v.x.floor(), v.y.floor());
-            let (x1, y1) = ((v.x + v.w).ceil(), (v.y + v.h).ceil());
-            if x1 > x0 && y1 > y0 {
-                out.push(Rect::new(x0 as i32, y0 as i32, (x1 - x0) as u32, (y1 - y0) as u32));
-            }
+            out.extend(Edges::from(visible).round_out());
             // Its children are clipped to the rect just added: theirs would
             // all be dropped as nested. A long scrolling list costs nothing.
             if clips {

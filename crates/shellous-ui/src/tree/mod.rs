@@ -18,6 +18,7 @@
 
 mod animate; // enter/exit looks, stepping animated props
 mod damage; // which buffer regions changed
+mod edges; // `Edges`: float rects by their edges (paint, clip, damage)
 mod frame; // `Tree::prepare`: one frame, start to finish
 mod input; // hit testing, input region, key handlers
 mod measure; // layout: measure and arrange
@@ -38,6 +39,7 @@ use slotmap::SlotMap;
 pub(crate) use animate::apply;
 pub use damage::Damage;
 pub(crate) use damage::DamageKind;
+use edges::Edges;
 pub use node::{
     ClickEvent, DragEvent, MouseButton, NodeId, PointerEvent, PointerMove, PressEvent, ScrollEvent,
     Visible,
@@ -85,7 +87,7 @@ pub(crate) struct Tree {
     /// Nodes whose paint changed, for in-place patching.
     patch: Vec<NodeId>,
     /// Bounding boxes of removed nodes, still to be damaged.
-    removed: Vec<[f32; 4]>,
+    removed: Vec<Edges>,
     viewport: Size,
     scale: f64,
     quads: Vec<Quad>,

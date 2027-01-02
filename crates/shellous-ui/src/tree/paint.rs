@@ -10,6 +10,7 @@ use shellous_types::{Rect, Rgba, Size};
 use slotmap::SlotMap;
 
 use super::damage::add_damage;
+use super::edges::Edges;
 use super::visible::note_visibility;
 use super::{Content, Drawn, Node, NodeId, Paint, PaintCtx};
 use crate::layout::Bounds;
@@ -24,11 +25,8 @@ pub(super) fn child_ctx(node: &Node, ctx: PaintCtx, scale: f32) -> PaintCtx {
     let clip = if clips(node) {
         // Snapped like the node's own box, so the clip edge and the box
         // edge are the same pixel.
-        let own = snap(node.visual, scale).unwrap_or([0.0; 4]);
-        Some(match ctx.clip {
-            Some(c) => [c[0].max(own[0]), c[1].max(own[1]), c[2].min(own[2]), c[3].min(own[3])],
-            None => own,
-        })
+        let own = snap(node.visual, scale).unwrap_or_default();
+        Some(ctx.clip.map_or(own, |c| c.intersect(own)))
     } else {
         ctx.clip
     };
@@ -111,9 +109,8 @@ pub(super) fn emit(
     // rasterize or image to upload for it.
     if let Some(clip) = ctx.clip
         && !matches!(node.content, Content::Fragment)
-        && snap(visual, scale).is_none_or(|[x0, y0, x1, y1]| {
-            x1 + 1.0 <= clip[0] || y1 + 1.0 <= clip[1] || x0 - 1.0 >= clip[2] || y0 - 1.0 >= clip[3]
-        })
+        // With the 1px anti-aliasing margin, like `Quad::clipped`.
+        && snap(visual, scale).is_none_or(|own| !own.grown(1.0).overlaps(clip))
     {
         return visual;
     }
@@ -151,7 +148,7 @@ pub(super) fn emit(
     if let Some(clip) = ctx.clip {
         let mut kept = start;
         for i in start..out.len() {
-            if let Some(quad) = out[i].clipped(clip) {
+            if let Some(quad) = out[i].clipped(clip.to_array()) {
                 out[kept] = quad;
                 kept += 1;
             }
@@ -171,11 +168,11 @@ fn image_quad(
     opacity: f32,
     scale: f32,
 ) -> Option<Quad> {
-    let [x0, y0, x1, y1] = snap(b, scale)?;
+    let e = snap(b, scale)?;
     if opacity <= 0.0 {
         return None;
     }
-    let (bw, bh) = (x1 - x0, y1 - y0);
+    let (x0, y0, bw, bh) = (e.x0, e.y0, e.width(), e.height());
     let (iw, ih) = (image.width() as f32, image.height() as f32);
     let (rect, uv) = match fit {
         Fit::Fill => ([x0, y0, bw, bh], [0.0, 0.0, 1.0, 1.0]),
@@ -235,17 +232,13 @@ fn emit_glyphs(
 
 /// Hash and bounding box of a node's quads; `None` if it drew nothing.
 pub(super) fn summarize(quads: &[Quad]) -> Option<Drawn> {
-    // The visible part of a quad: its rect, cut to its clip.
+    // The visible part of a quad: its rect, cut to its clip (a quad
+    // without one has an all-zero clip).
     let visible = |q: &Quad| {
-        let [x, y, w, h] = q.rect;
-        let c = q.clip;
-        if c[2] > c[0] {
-            [x.max(c[0]), y.max(c[1]), (x + w).min(c[2]), (y + h).min(c[3])]
-        } else {
-            [x, y, x + w, y + h]
-        }
+        let (rect, clip) = (Edges::from_rect(q.rect), Edges::from_array(q.clip));
+        if clip.x1 > clip.x0 { rect.intersect(clip) } else { rect }
     };
-    let [mut x0, mut y0, mut x1, mut y1] = visible(quads.first()?);
+    let mut bbox = visible(quads.first()?);
     let mut hasher = FxHasher::default();
     for q in quads {
         for v in q.rect.iter().chain(&q.color).chain(&q.border_color).chain(&q.data).chain(&q.clip)
@@ -253,13 +246,13 @@ pub(super) fn summarize(quads: &[Quad]) -> Option<Drawn> {
             v.to_bits().hash(&mut hasher);
         }
         (q.border_width.to_bits(), q.kind).hash(&mut hasher);
-        let [qx0, qy0, qx1, qy1] = visible(q);
-        x0 = x0.min(qx0);
-        y0 = y0.min(qy0);
-        x1 = x1.max(qx1);
-        y1 = y1.max(qy1);
+        bbox = bbox.union(visible(q));
     }
-    Some(Drawn { hash: hasher.finish(), bbox: [x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0)] })
+    // A quad just outside its clip (kept for its anti-aliasing margin) cuts
+    // to an inverted box: make that zero-sized instead.
+    bbox.x1 = bbox.x1.max(bbox.x0);
+    bbox.y1 = bbox.y1.max(bbox.y0);
+    Some(Drawn { hash: hasher.finish(), bbox })
 }
 
 pub(super) fn buffer_size(viewport: Size, scale: f64) -> Size {
@@ -287,24 +280,22 @@ fn box_quad(
     if !visible || opacity <= 0.0 {
         return None;
     }
-    let [x0, y0, x1, y1] = snap(b, scale)?;
+    let e = snap(b, scale)?;
+    let (x, y, w, h) = (e.x0, e.y0, e.width(), e.height());
     if let Some(filled) = paint.fillet {
         let color = background.unwrap_or(Rgba::TRANSPARENT);
-        return Some(Quad::fillet(x0, y0, x1 - x0, y1 - y0, color, filled).with_opacity(opacity));
+        return Some(Quad::fillet(x, y, w, h, color, filled).with_opacity(opacity));
     }
-    let quad = Quad::new(x0, y0, x1 - x0, y1 - y0, background.unwrap_or(Rgba::TRANSPARENT))
+    let quad = Quad::new(x, y, w, h, background.unwrap_or(Rgba::TRANSPARENT))
         .radii(paint.radius.map(|r| r * scale).to_array())
         .border(border_width * scale, paint.border_color)
         .with_opacity(opacity);
     Some(quad)
 }
 
-/// `b` in buffer pixels as `x0, y0, x1, y1`, edges on whole pixels.
-/// `None` if nothing of it is left.
-fn snap(b: Bounds, scale: f32) -> Option<[f32; 4]> {
-    let x0 = (b.x * scale).round();
-    let y0 = (b.y * scale).round();
-    let x1 = ((b.x + b.w) * scale).round();
-    let y1 = ((b.y + b.h) * scale).round();
-    (x1 > x0 && y1 > y0).then_some([x0, y0, x1, y1])
+/// `b` in buffer pixels, edges on whole pixels. `None` if nothing of it
+/// is left.
+fn snap(b: Bounds, scale: f32) -> Option<Edges> {
+    let e = Edges::from(b).scaled(scale).rounded();
+    (!e.is_empty()).then_some(e)
 }

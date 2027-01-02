@@ -180,10 +180,7 @@ impl QuadRenderer {
             }
 
             let Some(atlas) = &self.atlas else { return };
-            let r = clamp_rect(upload.dirty, size);
-            if r.width == 0 || r.height == 0 {
-                return;
-            }
+            let Some(r) = upload.dirty.intersect(Rect::new(0, 0, size, size)) else { return };
             gl.BindTexture(gl::TEXTURE_2D, atlas.id);
             gl.PixelStorei(gl::UNPACK_ALIGNMENT, 1);
             gl.PixelStorei(gl::UNPACK_ROW_LENGTH, size as GLint);
@@ -356,16 +353,6 @@ unsafe fn create_rgba_texture(gl: &Gles2, w: GLsizei, h: GLsizei, pixels: &[u8])
         );
     }
     texture
-}
-
-/// `r` clipped to a `size x size` image.
-fn clamp_rect(r: Rect, size: u32) -> Rect {
-    let size = size as i32;
-    let x0 = r.x.clamp(0, size);
-    let y0 = r.y.clamp(0, size);
-    let x1 = (r.x + r.width as i32).clamp(0, size);
-    let y1 = (r.y + r.height as i32).clamp(0, size);
-    Rect::new(x0, y0, (x1 - x0).max(0) as u32, (y1 - y0).max(0) as u32)
 }
 
 unsafe fn compile(gl: &Gles2, kind: GLenum, source: &str) -> Result<GLuint, GfxError> {

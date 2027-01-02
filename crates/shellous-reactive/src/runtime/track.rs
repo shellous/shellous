@@ -24,15 +24,24 @@ fn track(id: NodeId) {
             obs.diverged = Some(Vec::new());
         }
 
-        let cursor = obs.cursor;
-        let Node { sources, diverged: Some(diverged), .. } = obs else { unreachable!() };
-        if sources[..cursor].contains(&id) || diverged.contains(&id) {
+        let Node { sources, cursor, diverged, .. } = obs;
+
+        if diverged.is_none() && sources.get(*cursor) == Some(&id) {
+            *cursor += 1;
+            return;
+        }
+        if sources[..*cursor].contains(&id) {
+            return;
+        }
+        let diverged = diverged.get_or_insert_with(Vec::new);
+        if diverged.contains(&id) {
             return;
         }
         diverged.push(id);
+
         // Subscribe now, not at the end of the run: a write later in this
         // run (e.g. an effect bumping its own dependency) must see the edge.
-        let already = sources[cursor..].contains(&id);
+        let already = sources[*cursor..].contains(&id);
         if !already && let Some(source) = rt.nodes.get_mut(id) {
             source.subscribers.push(observer);
         }

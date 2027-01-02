@@ -98,10 +98,9 @@ impl Tree {
             atlas_reset = self.rebuild_display_list(root);
         }
         let viewport_px = buffer_size(viewport, scale);
-        for i in 0..self.removed.len() {
-            add_damage(&mut self.damage, viewport_px, Some(self.removed[i]));
+        for bbox in self.removed.drain(..) {
+            add_damage(&mut self.damage, viewport_px, Some(bbox));
         }
-        self.removed.clear();
         if std::mem::take(&mut self.input_dirty) {
             self.stats.input_changes += 1;
         }

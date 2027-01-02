@@ -1,7 +1,7 @@
 [package]
 name = "shellous-ui"
 description = "Retained reactive UI for shellous: views, layout, animation and input handling."
-version = "0.4.0"
+version = "0.4.1"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true

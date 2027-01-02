@@ -25,7 +25,7 @@ pub(crate) fn changed_rect(damage: Damage<'_>, everything: Rect) -> Option<Rect>
     match damage {
         Damage::None => None,
         Damage::Full => Some(everything),
-        Damage::Partial(rects) => rects.iter().copied().reduce(union),
+        Damage::Partial(rects) => rects.iter().copied().reduce(Rect::union),
     }
 }
 
@@ -84,18 +84,9 @@ impl DamageHistory {
     }
 }
 
-/// The smallest rect holding both.
-pub(crate) fn union(a: Rect, b: Rect) -> Rect {
-    let (x0, y0) = (a.x.min(b.x), a.y.min(b.y));
-    let x1 = (i64::from(a.x) + i64::from(a.width)).max(i64::from(b.x) + i64::from(b.width));
-    let y1 = (i64::from(a.y) + i64::from(a.height)).max(i64::from(b.y) + i64::from(b.height));
-    let size = |lo: i32, hi: i64| u32::try_from(hi - i64::from(lo)).unwrap_or(0);
-    Rect::new(x0, y0, size(x0, x1), size(y0, y1))
-}
-
 fn union_opt(a: Option<Rect>, b: Option<Rect>) -> Option<Rect> {
     match (a, b) {
-        (Some(a), Some(b)) => Some(union(a, b)),
+        (Some(a), Some(b)) => Some(a.union(b)),
         (a, b) => a.or(b),
     }
 }
